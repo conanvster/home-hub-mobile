@@ -6,8 +6,9 @@ import {
   ActivityIndicator, Alert, Vibration, RefreshControl,
 } from "react-native";
 import { useFocusEffect } from "expo-router";
+import { Image } from "expo-image"; // GIF анімацій вправ (у RN Image на Android GIF — лише з окремим модулем)
 import { useSettingsStore } from "../../src/store/useSettingsStore";
-import { api } from "../../src/services/api";
+import { api, CLOUD_BASE } from "../../src/services/api";
 import { fs } from "../../src/utils/font";
 import { loadReminders, saveReminders } from "../../src/services/fitnessReminders";
 
@@ -193,6 +194,8 @@ function PlanCard({ s, w, onLog, onTimer }) {
             <Text style={[s.t, { color: "#fff", flex: 1 }]} numberOfLines={open === i ? undefined : 1}>{i + 1}. {it.name}</Text>
             <Text style={s.blue}>{it.dose}</Text>
           </View>
+          {open !== i && !!it.anim && <Text style={[s.dim, { color: "#93c5fd" }]}>▶ як робити</Text>}
+          {open === i && <ExAnim src={it.anim} />}
           {open === i && <Text style={s.dim}>{it.rest ? `відпочинок ${it.rest}\n` : ""}{it.how}{"\n"}{it.tags.map((t) => TAGS[t]).join(" · ")}</Text>}
         </TouchableOpacity>
       ))}
@@ -206,8 +209,19 @@ function PlanCard({ s, w, onLog, onTimer }) {
   );
 }
 
+// Анімація «як робити» — GIF з фігуркою на хмарному сайті (/fitness/anim/<id>.gif)
+const ANIM_ORIGIN = CLOUD_BASE.replace(/\/api$/, "");
+function ExAnim({ src }) {
+  if (!src) return null;
+  return (
+    <Image source={{ uri: ANIM_ORIGIN + src }} contentFit="contain" autoplay cachePolicy="disk"
+      style={{ width: "100%", maxWidth: 360, aspectRatio: 4 / 3, borderRadius: 10, backgroundColor: "#111827", marginVertical: 6 }} />
+  );
+}
+
 function DailyMin({ s, plan }) {
   const [open, setOpen] = useState(false);
+  const [show, setShow] = useState(null);
   const d = plan.day || {};
   const sum = `${d.morningDone ? "зарядка ✓" : "зарядка —"} · 👣 ${d.steps ?? "—"}/${plan.daily.stepsGoal}`;
   return (
@@ -215,7 +229,16 @@ function DailyMin({ s, plan }) {
       <Fold s={s} title="☀️ Щоденний мінімум" summary={sum} open={open} onToggle={() => setOpen(!open)} />
       {open && (
         <>
-          {plan.daily.morning.map((m, i) => <Text key={m} style={s.t}>{i + 1}. {m}</Text>)}
+          {plan.daily.morning.map((m, i) => {
+            const id = plan.daily.morningEx?.[i];
+            if (!id) return <Text key={m} style={s.t}>{i + 1}. {m}</Text>;
+            return (
+              <TouchableOpacity key={m} onPress={() => setShow(show === id ? null : id)} style={{ minHeight: 36, justifyContent: "center" }}>
+                <Text style={s.t}>{i + 1}. {m} <Text style={s.blue}>{show === id ? "▴" : "▶ як робити"}</Text></Text>
+                {show === id && <ExAnim src={`/fitness/anim/${id}.gif`} />}
+              </TouchableOpacity>
+            );
+          })}
           <Text style={s.t}>👣 Кроки ≥ {plan.daily.stepsGoal}{d.steps != null ? ` · є ${d.steps}` : ""}</Text>
           <Text style={s.t}>📋 {plan.daily.measure.join("; ")}</Text>
         </>
@@ -613,6 +636,7 @@ function Timer({ s, preset }) {
 // ── Вправи й інформація ──────────────────────────────────────────────────────
 function Library({ s, library }) {
   const [tags, setTags] = useState([]);
+  const [show, setShow] = useState(null);
   if (!library) return <ActivityIndicator color="#3b82f6" style={{ marginTop: 20 }} />;
   const list = library.exercises.filter((e) => tags.every((t) => e.tags.includes(t)));
   return (
@@ -624,7 +648,10 @@ function Library({ s, library }) {
       </View>
       {list.map((e) => (
         <View key={e.id} style={s.card}>
-          <Text style={[s.t, { color: "#fff", fontWeight: "700" }]}>{e.name}</Text>
+          <TouchableOpacity onPress={() => setShow(show === e.id ? null : e.id)} style={{ minHeight: 36, justifyContent: "center" }}>
+            <Text style={[s.t, { color: "#fff", fontWeight: "700" }]}>{e.name} <Text style={s.blue}>{show === e.id ? "▴" : "▶"}</Text></Text>
+          </TouchableOpacity>
+          {show === e.id && <ExAnim src={e.anim} />}
           <Text style={s.dim}>{e.how}</Text>
           <Text style={s.dim}>{e.tags.map((t) => TAGS[t]).join(" · ")}{e.equip.length ? " · 🧰 " + e.equip.join(", ") : ""}</Text>
         </View>
