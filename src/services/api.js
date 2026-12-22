@@ -225,6 +225,8 @@ export const api = {
   // ── Home Assistant (local) ───────────────────────────────────
   haStates: () => localReq("/ha/states"),
   haDashboard: () => localReq("/ha/dashboard"), // той самий набір, що на сайті (/ha)
+  // <Image> не надсилає заголовок Authorization — знімки камер ідуть з окремим токеном ?ct=
+  haCameraToken: () => localReq("/ha/camera-token"),
   haService: (domain, service, data) =>
     localReq(`/ha/services/${domain}/${service}`, { method: "POST", body: JSON.stringify(data) }),
 

@@ -50,8 +50,8 @@ function Section({ title, children, count, defaultOpen = true }) {
 }
 
 // ── Камера ────────────────────────────────────────────────────
-function CameraCard({ state, ts, localUrl }) {
-  const src = `${localUrl}/api/ha/camera/${state.entity_id}?t=${ts}`;
+function CameraCard({ state, ts, localUrl, ct }) {
+  const src = `${localUrl}/api/ha/camera/${state.entity_id}?t=${ts}&ct=${encodeURIComponent(ct || "")}`;
   return (
     <View style={s.cameraCard}>
       <Image
@@ -137,6 +137,7 @@ export default function HAScreen() {
   const localOnline = useSettingsStore((s) => s.localOnline);
   const [states, setStates] = useState([]);
   const [dashboard, setDashboard] = useState(null);
+  const [camToken, setCamToken] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
@@ -152,6 +153,7 @@ export default function HAScreen() {
       ]);
       setStates(data);
       if (dash) setDashboard(dash);
+      if (!camToken) api.haCameraToken().then((r) => setCamToken(r.token)).catch(() => {});
       setError(null);
     } catch (err) {
       if (!err?.sessionExpired) setError(err.network ? "Немає зв'язку з домашнім сервером" : err.message);
@@ -160,7 +162,7 @@ export default function HAScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [camToken]);
   const load = useCallback(() => fetchStates().catch(() => {}), [fetchStates]);
 
   // не опитувати, якщо сервер офлайн; помилки — з бекофом, без спаму в журнал
@@ -236,9 +238,9 @@ export default function HAScreen() {
         ))}
 
         {/* Камери */}
-        <Section title="📷 Камери" count={cameras.length}>
+        <Section title="📷 Камери" count={camToken ? cameras.length : 0}>
           {cameras.map((state) => (
-            <CameraCard key={state.entity_id} state={state} ts={camTs} localUrl={localUrl} />
+            <CameraCard key={state.entity_id} state={state} ts={camTs} localUrl={localUrl} ct={camToken} />
           ))}
         </Section>
 
