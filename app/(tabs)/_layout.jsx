@@ -1,100 +1,80 @@
-import { Redirect, withLayoutContext } from "expo-router";
-import { createMaterialTopTabNavigator } from "@react-navigation/material-top-tabs";
+import { Redirect, Tabs } from "expo-router";
+import { Text } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthStore } from "../../src/store/useAuthStore";
 import { useSettingsStore } from "../../src/store/useSettingsStore";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { fs } from "../../src/utils/font";
 
-const { Navigator } = createMaterialTopTabNavigator();
-const TopTabs = withLayoutContext(Navigator);
+// Нижня панель: 4 щоденні хмарні розділи + «Ще» (сітка з рештою сервісів і налаштуваннями).
+// Вимкнений у налаштуваннях розділ зникає з панелі. Локальні сервіси (Дім, Фото, Файли) — у «Ще».
+const MAIN = [
+  { name: "tracking", title: "Трекінг", icon: "🗺️" },
+  { name: "kanban", title: "Канбан", icon: "📋" },
+  { name: "chat", title: "Чат", icon: "💬" },
+  { name: "fitness", title: "Форма", icon: "💪" },
+];
 
 export default function TabsLayout() {
   const token = useAuthStore((s) => s.token);
   const features = useSettingsStore((s) => s.features);
-  const localOnline = useSettingsStore((s) => s.localOnline);
   const fontScale = useSettingsStore((s) => s.fontScale);
+  const insets = useSafeAreaInsets();
 
   if (!token) return <Redirect href="/(auth)/login" />;
 
-  // Локальні таби — тільки коли локальний сервер онлайн
-  const local = (feat) => feat && localOnline === true ? undefined : null;
+  // На панелі 5 кнопок — підписи не ростуть понад 1.5×, щоб не обрізались.
+  const k = Math.min(fontScale, 1.5);
+  const labelSize = fs(11, k);
+  const iconSize = fs(16, k);
+  const labelLine = Math.round(labelSize * 1.3);
+  // контейнер значка в bottom-tabs не нижчий за 28 px — інакше підпис стискається до нуля
+  const barHeight = 6 + Math.max(28, Math.round(iconSize * 1.25)) + labelLine + 2 * 3 + 4 + 6 + 8 + insets.bottom;
 
-  // Хмарні таби — тільки якщо функцію ввімкнено (незалежно від локального)
-  const cloud = (feat) => feat ? undefined : null;
-
-  const labelStyle = { fontSize: fs(11, fontScale), fontWeight: "600", textTransform: "none" };
+  const icon = (emoji) => ({ focused, color }) => (
+    <Text style={{ fontSize: iconSize, color, opacity: focused ? 1 : 0.55 }}>{emoji}</Text>
+  );
+  const label = (title) => ({ focused, color }) => (
+    <Text numberOfLines={1} adjustsFontSizeToFit
+      style={{ color, fontSize: labelSize, lineHeight: labelLine, flexShrink: 0, fontWeight: focused ? "700" : "500" }}>{title}</Text>
+  );
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: "#111827" }} edges={["top"]}>
-      <TopTabs
+      <Tabs
         screenOptions={{
+          headerShown: false,
+          sceneStyle: { backgroundColor: "#111827" },
           tabBarStyle: {
             backgroundColor: "#1f2937",
-            borderBottomWidth: 1,
-            borderBottomColor: "#374151",
-            elevation: 0,
-            shadowOpacity: 0,
+            borderTopColor: "#374151",
+            borderTopWidth: 1,
+            height: barHeight,
+            paddingTop: 6,
+            paddingBottom: insets.bottom + 4,
           },
-          tabBarIndicatorStyle: {
-            backgroundColor: "#3b82f6",
-            height: 2,
-          },
-          tabBarActiveTintColor: "#3b82f6",
-          tabBarInactiveTintColor: "#6b7280",
-          tabBarLabelStyle: labelStyle,
-          tabBarPressColor: "#374151",
-          tabBarScrollEnabled: true,
-          swipeEnabled: true,
+          tabBarItemStyle: { paddingVertical: 3 },
+          tabBarActiveTintColor: "#60a5fa",
+          tabBarInactiveTintColor: "#9ca3af",
+          tabBarHideOnKeyboard: true,
         }}
       >
-        {/* 1. Трекінг — хмара, завжди */}
-        <TopTabs.Screen
-          name="tracking"
-          options={{ title: "🗺️ Трекінг", href: cloud(features.tracking) }}
+        {MAIN.map((t) => (
+          <Tabs.Screen
+            key={t.name}
+            name={t.name}
+            options={{
+              title: t.title,
+              href: features[t.name] ? undefined : null,
+              tabBarIcon: icon(t.icon),
+              tabBarLabel: label(t.title),
+            }}
+          />
+        ))}
+        <Tabs.Screen
+          name="more"
+          options={{ title: "Ще", tabBarIcon: icon("☰"), tabBarLabel: label("Ще") }}
         />
-
-        {/* 2. Канбан — хмара, завжди */}
-        <TopTabs.Screen
-          name="kanban"
-          options={{ title: "📋 Канбан", href: cloud(features.kanban) }}
-        />
-
-        {/* 3. Чат — хмара, завжди */}
-        <TopTabs.Screen
-          name="chat"
-          options={{ title: "💬 Чат", href: cloud(features.chat) }}
-        />
-
-        {/* 4. Форма — хмара */}
-        <TopTabs.Screen
-          name="fitness"
-          options={{ title: "💪 Форма", href: cloud(features.fitness) }}
-        />
-
-        {/* 5. Дім — локально */}
-        <TopTabs.Screen
-          name="ha"
-          options={{ title: "🏡 Дім", href: local(features.ha) }}
-        />
-
-        {/* 5. Фото — локально */}
-        <TopTabs.Screen
-          name="photos"
-          options={{ title: "🖼️ Фото", href: local(features.photos) }}
-        />
-
-        {/* 6. Файли — локально */}
-        <TopTabs.Screen
-          name="files"
-          options={{ title: "📁 Файли", href: local(features.files) }}
-        />
-
-        {/* 7. Налаштування — завжди */}
-        <TopTabs.Screen
-          name="settings"
-          options={{ title: "⚙️ Налаштування" }}
-        />
-      </TopTabs>
+      </Tabs>
     </SafeAreaView>
   );
 }

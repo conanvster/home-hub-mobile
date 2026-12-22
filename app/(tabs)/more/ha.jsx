@@ -4,8 +4,9 @@ import {
   Switch, RefreshControl, Image, ActivityIndicator,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { api } from "../../src/services/api";
-import { useSettingsStore } from "../../src/store/useSettingsStore";
+import BackTitle from "../../../src/components/BackTitle";
+import { api } from "../../../src/services/api";
+import { useSettingsStore } from "../../../src/store/useSettingsStore";
 
 const DEVICE_CLASS_ICON = {
   temperature: "🌡️", humidity: "💧", carbon_dioxide: "🫁",
@@ -193,7 +194,7 @@ export default function HAScreen() {
   return (
     <SafeAreaView style={s.container}>
       <View style={s.header}>
-        <Text style={s.headerTitle}>🏡 Дім</Text>
+        <BackTitle title="🏡 Дім" style={s.headerTitle} />
         {loading && !refreshing && <ActivityIndicator size="small" color="#3b82f6" />}
       </View>
 

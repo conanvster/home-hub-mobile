@@ -4,29 +4,30 @@ import {
   Switch, TextInput, Alert, ActivityIndicator,
 } from "react-native";
 import * as TaskManager from "expo-task-manager";
-import { LOCATION_TASK } from "../../src/tasks/locationTask";
+import { LOCATION_TASK } from "../../../src/tasks/locationTask";
 import { SafeAreaView } from "react-native-safe-area-context";
+import BackTitle from "../../../src/components/BackTitle";
 import { router } from "expo-router";
-import { useAuthStore } from "../../src/store/useAuthStore";
-import { useSettingsStore } from "../../src/store/useSettingsStore";
-import { api } from "../../src/services/api";
-import { fs, FONT_SCALES } from "../../src/utils/font";
-import DebugPanel from "../../src/components/DebugPanel";
+import { useAuthStore } from "../../../src/store/useAuthStore";
+import { useSettingsStore } from "../../../src/store/useSettingsStore";
+import { api } from "../../../src/services/api";
+import { fs, FONT_SCALES } from "../../../src/utils/font";
+import DebugPanel from "../../../src/components/DebugPanel";
 
 const FEATURES = [
-  { key: "tracking", label: "🗺️ Трекінг",  desc: "GPS трекінг трекерів" },
-  { key: "ha",       label: "🏡 Дім",       desc: "Home Assistant інтеграція (локально)" },
-  { key: "kanban",   label: "📋 Канбан",    desc: "Дошка задач (хмара)" },
-  { key: "chat",     label: "💬 Чат",       desc: "Сімейний чат (хмара)" },
-  { key: "fitness",  label: "💪 Форма",     desc: "Тренування, журнал, показники, таймер, нагадування (хмара)" },
-  { key: "photos",   label: "🖼️ Фото",      desc: "Immich — фотогалерея (локально)" },
-  { key: "files",    label: "📁 Файли",     desc: "Filebrowser — файловий менеджер (локально)" },
+  { key: "tracking", label: "🗺️ Трекінг",  desc: "GPS трекінг трекерів · нижня панель" },
+  { key: "ha",       label: "🏡 Дім",       desc: "Home Assistant · «Ще», лише вдома" },
+  { key: "kanban",   label: "📋 Канбан",    desc: "Дошка задач · нижня панель" },
+  { key: "chat",     label: "💬 Чат",       desc: "Сімейний чат · нижня панель" },
+  { key: "fitness",  label: "💪 Форма",     desc: "Тренування, показники, таймер · нижня панель" },
+  { key: "photos",   label: "🖼️ Фото",      desc: "Immich — фотогалерея · «Ще», лише вдома" },
+  { key: "files",    label: "📁 Файли",     desc: "Filebrowser · «Ще», лише вдома" },
 ];
 
 function makeStyles(scale) {
   return StyleSheet.create({
     container:     { flex: 1, backgroundColor: "#111827" },
-    header:        { paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: "#374151" },
+    header:        { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: "#374151" },
     headerTitle:   { fontSize: fs(18, scale), fontWeight: "700", color: "#fff" },
     section:       { gap: 8 },
     sectionTitle:  { color: "#fff", fontWeight: "700", fontSize: fs(15, scale) },
@@ -128,7 +129,7 @@ export default function SettingsScreen() {
   return (
     <SafeAreaView style={s.container}>
       <View style={s.header}>
-        <Text style={s.headerTitle}>⚙️ Налаштування</Text>
+        <BackTitle title="⚙️ Налаштування" style={s.headerTitle} />
       </View>
 
       <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }}>
