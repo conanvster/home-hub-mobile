@@ -1,9 +1,10 @@
 // «Ще» — усе, що не на нижній панелі: локальні сервіси дому, налаштування, версія й оновлення.
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from "react-native";
 import { router } from "expo-router";
 import { useSettingsStore } from "../../../src/store/useSettingsStore";
 import { useUpdateStore, installedVersion } from "../../../src/store/useUpdateStore";
+import { useKbStore } from "../../../src/store/useKbStore";
 import { ScreenHeader, SectionTitle, ListRow, Banner } from "../../../src/components/ui";
 import { colors, space, radius } from "../../../src/theme";
 import { fs } from "../../../src/utils/font";
@@ -12,6 +13,9 @@ const LOCAL = [
   { key: "ha", route: "/(tabs)/more/ha", icon: "🏡", title: "Дім", desc: "Home Assist." },
   { key: "photos", route: "/(tabs)/more/photos", icon: "🖼️", title: "Фото", desc: "Immich" },
   { key: "files", route: "/(tabs)/more/files", icon: "📁", title: "Файли", desc: "Filebrowser" },
+  { key: "knowledge", route: "/(tabs)/more/knowledge", icon: "📚", title: "Знання", desc: "База знань" },
+  // «Робота» — лише власнику бази знань (у /api/kb/list є записи rezume/)
+  { key: "job", route: "/(tabs)/more/job", icon: "💼", title: "Робота", desc: "Заявки, резюме", ownerOnly: true },
 ];
 const MAIN_LABELS = { tracking: "Трекінг", kanban: "Канбан", chat: "Чат", fitness: "Форма" };
 
@@ -37,8 +41,14 @@ export default function MoreScreen() {
   const { features, localOnline, fontScale, checkLocalServer, localUrl } = useSettingsStore();
   const update = useUpdateStore((x) => (x.available ? x.latest : null));
   const s = useMemo(() => makeStyles(fontScale), [fontScale]);
+  const kbOwner = useKbStore((x) => x.isOwner);
 
-  const local = LOCAL.filter((x) => features[x.key]);
+  // вдома — оновити перелік бази знань (кешується на 5 хв): з нього видно, чи показувати «Роботу»
+  useEffect(() => {
+    if (localOnline === true && (features.knowledge || features.job)) useKbStore.getState().load();
+  }, [localOnline, features.knowledge, features.job]);
+
+  const local = LOCAL.filter((x) => features[x.key] && (!x.ownerOnly || kbOwner === true));
   const hiddenMain = Object.keys(MAIN_LABELS).filter((k) => !features[k]).map((k) => MAIN_LABELS[k]);
   const status = localOnline === true
     ? { color: colors.success, text: "вдома, онлайн" }

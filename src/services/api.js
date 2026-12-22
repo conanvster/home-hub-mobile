@@ -283,4 +283,23 @@ export const api = {
     const base = await getLocalBase();
     return `${base}/api/ha/camera-stream/${entityId}`;
   },
+
+  // ── 📚 База знань і 💼 Робота (local, /api/kb/*) ─────────────
+  // Приватне (rezume/, private/) сервер віддає лише власнику — клієнт нічого не вирішує.
+  kbList: () => localReq("/kb/list"),
+  kbSearch: (q) => localReq(`/kb/search?q=${encodeURIComponent(q)}`),
+  kbGet: (path) => localReq(`/kb/get?path=${encodeURIComponent(path)}`),
+  kbStats: () => localReq("/kb/stats"),
+  // «Марс» на ПК може думати до 100 с; signal — щоб користувач міг скасувати
+  kbAsk: (question, signal) =>
+    localReq("/kb/ask", { method: "POST", body: JSON.stringify({ question }), signal }),
+  // PDF резюме завантажується файлом (expo-file-system), тож потрібні адреса й заголовок
+  kbResumeRequest: async (path) => {
+    const base = await getLocalBase();
+    const token = await getToken();
+    return {
+      url: `${base}/api/kb/resume?path=${encodeURIComponent(path)}`,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
+  },
 };

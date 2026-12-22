@@ -19,6 +19,8 @@ const FEATURES = [
   { key: "ha",       icon: "🏡", label: "Дім",     desc: "Home Assistant · «Ще», лише вдома" },
   { key: "photos",   icon: "🖼️", label: "Фото",    desc: "Immich · «Ще», лише вдома" },
   { key: "files",    icon: "📁", label: "Файли",   desc: "Filebrowser · «Ще», лише вдома" },
+  { key: "knowledge", icon: "📚", label: "Знання", desc: "База знань і «Марс» · «Ще», лише вдома" },
+  { key: "job",      icon: "💼", label: "Робота",  desc: "Заявки й резюме · «Ще», лише власнику" },
 ];
 
 function makeStyles(scale) {

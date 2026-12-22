@@ -14,6 +14,8 @@ const DEFAULTS = {
     photos: true,
     files: true,
     fitness: true,
+    knowledge: true,
+    job: true,
   },
 };
 
