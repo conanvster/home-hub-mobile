@@ -50,7 +50,7 @@ function makeStyles(k) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: "#111827" },
     segRow: { flexDirection: "row", margin: 10, marginBottom: 0, backgroundColor: "#1f2937", borderRadius: 10, padding: 3, borderWidth: 1, borderColor: "#374151" },
-    seg: { flex: 1, paddingVertical: 7, paddingHorizontal: 2, borderRadius: 8, alignItems: "center" },
+    seg: { flex: 1, minHeight: 40, paddingVertical: 7, paddingHorizontal: 2, borderRadius: 8, alignItems: "center", justifyContent: "center" },
     segOn: { backgroundColor: "#2563eb" },
     segText: { color: "#9ca3af", fontSize: fs(12, Math.min(k, 1.3)), fontWeight: "600" },
     segActive: { color: "#fff", fontWeight: "700" },

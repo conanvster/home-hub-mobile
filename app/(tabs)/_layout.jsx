@@ -3,6 +3,7 @@ import { Text } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthStore } from "../../src/store/useAuthStore";
 import { useSettingsStore } from "../../src/store/useSettingsStore";
+import { useUpdateStore } from "../../src/store/useUpdateStore";
 import { fs } from "../../src/utils/font";
 
 // Нижня панель: 4 щоденні хмарні розділи + «Ще» (сітка з рештою сервісів і налаштуваннями).
@@ -19,6 +20,7 @@ export default function TabsLayout() {
   const features = useSettingsStore((s) => s.features);
   const fontScale = useSettingsStore((s) => s.fontScale);
   const insets = useSafeAreaInsets();
+  const updateAvailable = useUpdateStore((s) => s.available);
 
   if (!token) return <Redirect href="/(auth)/login" />;
 
@@ -72,7 +74,12 @@ export default function TabsLayout() {
         ))}
         <Tabs.Screen
           name="more"
-          options={{ title: "Ще", tabBarIcon: icon("☰"), tabBarLabel: label("Ще") }}
+          options={{
+            title: "Ще", tabBarIcon: icon("☰"), tabBarLabel: label("Ще"),
+            // нова версія застосунку на домашньому сервері — крапка на «Ще»
+            tabBarBadge: updateAvailable ? "↑" : undefined,
+            tabBarBadgeStyle: { backgroundColor: "#22c55e", color: "#052e16", fontWeight: "700" },
+          }}
         />
       </Tabs>
     </SafeAreaView>

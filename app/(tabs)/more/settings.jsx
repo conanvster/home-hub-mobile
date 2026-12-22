@@ -1,61 +1,46 @@
 import { useMemo, useState } from "react";
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  Switch, TextInput, Alert, ActivityIndicator,
+  Switch, TextInput, Alert,
 } from "react-native";
-import * as TaskManager from "expo-task-manager";
-import { LOCATION_TASK } from "../../../src/tasks/locationTask";
-import { SafeAreaView } from "react-native-safe-area-context";
-import BackTitle from "../../../src/components/BackTitle";
 import { router } from "expo-router";
+import { ScreenHeader, SectionTitle, Button, ListRow } from "../../../src/components/ui";
+import { colors, space, radius, TOUCH } from "../../../src/theme";
 import { useAuthStore } from "../../../src/store/useAuthStore";
 import { useSettingsStore } from "../../../src/store/useSettingsStore";
 import { api } from "../../../src/services/api";
 import { fs, FONT_SCALES } from "../../../src/utils/font";
-import DebugPanel from "../../../src/components/DebugPanel";
 
 const FEATURES = [
-  { key: "tracking", label: "🗺️ Трекінг",  desc: "GPS трекінг трекерів · нижня панель" },
-  { key: "ha",       label: "🏡 Дім",       desc: "Home Assistant · «Ще», лише вдома" },
-  { key: "kanban",   label: "📋 Канбан",    desc: "Дошка задач · нижня панель" },
-  { key: "chat",     label: "💬 Чат",       desc: "Сімейний чат · нижня панель" },
-  { key: "fitness",  label: "💪 Форма",     desc: "Тренування, показники, таймер · нижня панель" },
-  { key: "photos",   label: "🖼️ Фото",      desc: "Immich — фотогалерея · «Ще», лише вдома" },
-  { key: "files",    label: "📁 Файли",     desc: "Filebrowser · «Ще», лише вдома" },
+  { key: "tracking", icon: "🗺️", label: "Трекінг", desc: "GPS-трекери · нижня панель" },
+  { key: "kanban",   icon: "📋", label: "Канбан",  desc: "Дошка задач · нижня панель" },
+  { key: "chat",     icon: "💬", label: "Чат",     desc: "Сімейний чат і AI · нижня панель" },
+  { key: "fitness",  icon: "💪", label: "Форма",   desc: "Тренування й показники · нижня панель" },
+  { key: "ha",       icon: "🏡", label: "Дім",     desc: "Home Assistant · «Ще», лише вдома" },
+  { key: "photos",   icon: "🖼️", label: "Фото",    desc: "Immich · «Ще», лише вдома" },
+  { key: "files",    icon: "📁", label: "Файли",   desc: "Filebrowser · «Ще», лише вдома" },
 ];
 
 function makeStyles(scale) {
   return StyleSheet.create({
-    container:     { flex: 1, backgroundColor: "#111827" },
-    header:        { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: "#374151" },
-    headerTitle:   { fontSize: fs(18, scale), fontWeight: "700", color: "#fff" },
-    section:       { gap: 8 },
-    sectionTitle:  { color: "#fff", fontWeight: "700", fontSize: fs(15, scale) },
-    hint:          { color: "#6b7280", fontSize: fs(12, scale) },
-    card:          { backgroundColor: "#1f2937", borderRadius: 12, padding: 14, borderWidth: 1, borderColor: "#374151" },
-    cardLabel:     { color: "#6b7280", fontSize: fs(11, scale) },
-    cardValue:     { color: "#fff", fontSize: fs(15, scale), fontWeight: "500", marginTop: 2 },
-    logoutBtn:     { backgroundColor: "#1f2937", borderRadius: 12, padding: 14, alignItems: "center", borderWidth: 1, borderColor: "#7f1d1d" },
-    logoutText:    { color: "#f87171", fontWeight: "600", fontSize: fs(14, scale) },
-    input:         { backgroundColor: "#1f2937", color: "#fff", borderRadius: 10, padding: 12, fontSize: fs(14, scale), borderWidth: 1, borderColor: "#374151" },
-    urlRow:        { flexDirection: "row", gap: 8 },
-    saveBtn:       { backgroundColor: "#3b82f6", borderRadius: 10, paddingHorizontal: 16, justifyContent: "center" },
-    saveBtnText:   { color: "#fff", fontWeight: "600", fontSize: fs(14, scale) },
-    currentUrl:    { color: "#6b7280", fontSize: fs(11, scale) },
-    featureRow:    { backgroundColor: "#1f2937", borderRadius: 12, padding: 14, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#374151" },
-    featureLabel:  { color: "#fff", fontSize: fs(14, scale), fontWeight: "500" },
-    featureDesc:   { color: "#6b7280", fontSize: fs(12, scale), marginTop: 2 },
-    passMsg:       { fontSize: fs(13, scale) },
-    changePassBtn: { borderRadius: 12, padding: 14, alignItems: "center", backgroundColor: "#1d4ed8" },
-    changePassText:{ color: "#fff", fontWeight: "600", fontSize: fs(14, scale) },
-    // Font scale picker
-    scaleRow:      { backgroundColor: "#1f2937", borderRadius: 12, padding: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderWidth: 1, borderColor: "#374151" },
-    scaleLabel:    { color: "#fff", fontSize: fs(14, scale), fontWeight: "500" },
-    scaleOptions:  { flexDirection: "row", gap: 8, flexWrap: "wrap", marginTop: 8 },
-    scaleBtn:      { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: "#374151", borderWidth: 1, borderColor: "#4b5563" },
-    scaleBtnActive:{ backgroundColor: "#1d4ed8", borderColor: "#3b82f6" },
-    scaleBtnText:  { color: "#9ca3af", fontSize: fs(12, scale) },
-    scaleBtnTextActive: { color: "#fff", fontWeight: "600" },
+    container:    { flex: 1, backgroundColor: colors.bg },
+    hint:         { color: colors.textMuted, fontSize: fs(12, scale) },
+    input:        { backgroundColor: colors.surface, color: colors.text, borderRadius: radius.sm + 2, paddingHorizontal: space.md, minHeight: TOUCH, fontSize: fs(15, scale), borderWidth: 1, borderColor: colors.border },
+    urlRow:       { flexDirection: "row", gap: space.sm, alignItems: "stretch" },
+    // Згруповані рядки в одній картці (як у системних налаштуваннях) — менше рамок і шуму
+    group:        { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, overflow: "hidden" },
+    groupRow:     { flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.md, minHeight: 56 },
+    groupDivider: { borderTopWidth: 1, borderTopColor: colors.border },
+    rowIcon:      { fontSize: fs(18, Math.min(scale, 1.5)), width: fs(24, Math.min(scale, 1.5)), textAlign: "center" },
+    featureLabel: { color: colors.text, fontSize: fs(15, scale), fontWeight: "500" },
+    featureDesc:  { color: colors.textMuted, fontSize: fs(12, scale), marginTop: 2 },
+    chevron:      { color: colors.textFaint, fontSize: fs(20, scale) },
+    passMsg:      { fontSize: fs(13, scale) },
+    segment:      { flexDirection: "row", backgroundColor: colors.surface, borderRadius: radius.md, padding: 4, gap: 4, borderWidth: 1, borderColor: colors.border },
+    segBtn:       { flex: 1, minHeight: 40, borderRadius: radius.sm, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
+    segBtnActive: { backgroundColor: colors.primaryStrong },
+    segText:      { color: colors.textMuted, fontSize: fs(14, scale) },
+    segTextActive:{ color: "#fff", fontWeight: "700" },
   });
 }
 
@@ -71,6 +56,7 @@ export default function SettingsScreen() {
   const [confPass, setConfPass] = useState("");
   const [passMsg,  setPassMsg]  = useState(null);
   const [passSaving, setPassSaving] = useState(false);
+  const [passOpen, setPassOpen] = useState(false);
 
   const s = useMemo(() => makeStyles(fontScale), [fontScale]);
 
@@ -126,171 +112,126 @@ export default function SettingsScreen() {
     setTimeout(() => checkLocalServer(), 300);
   }
 
+  const serverStatus = localOnline === null ? { c: colors.textFaint, t: "Перевірка…" }
+    : localOnline ? { c: colors.success, t: "Сервер доступний" } : { c: colors.danger, t: "Сервер недоступний" };
+
   return (
-    <SafeAreaView style={s.container}>
-      <View style={s.header}>
-        <BackTitle title="⚙️ Налаштування" style={s.headerTitle} />
-      </View>
+    <View style={s.container}>
+      <ScreenHeader title="Налаштування" back />
 
-      <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }}>
-        {/* Акаунт */}
-        <View style={s.section}>
-          <Text style={s.sectionTitle}>Акаунт</Text>
-          <View style={s.card}>
-            <Text style={s.cardLabel}>Email</Text>
-            <Text style={s.cardValue}>{user?.email || "—"}</Text>
-          </View>
-          <TouchableOpacity style={s.logoutBtn} onPress={handleLogout}>
-            <Text style={s.logoutText}>Вийти з акаунту</Text>
-          </TouchableOpacity>
+      <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.md, paddingBottom: space.xl }} keyboardShouldPersistTaps="handled">
+        {/* Розмір шрифту — сегментований перемикач в один рядок */}
+        <SectionTitle style={{ marginTop: 0 }}>Розмір шрифту</SectionTitle>
+        <View style={s.segment}>
+          {FONT_SCALES.map((f) => {
+            const active = fontScale === f.value;
+            return (
+              <TouchableOpacity key={f.value} style={[s.segBtn, active && s.segBtnActive]} onPress={() => setFontScale(f.value)}
+                accessibilityRole="button" accessibilityState={{ selected: active }}>
+                <Text style={[s.segText, active && s.segTextActive]} numberOfLines={1} adjustsFontSizeToFit>{f.short}</Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
-        {/* Зміна пароля */}
-        <View style={s.section}>
-          <Text style={s.sectionTitle}>🔑 Змінити пароль</Text>
-          <TextInput
-            style={s.input}
-            value={curPass}
-            onChangeText={setCurPass}
-            placeholder="Поточний пароль"
-            placeholderTextColor="#6b7280"
-            secureTextEntry
-          />
-          <TextInput
-            style={s.input}
-            value={newPass}
-            onChangeText={setNewPass}
-            placeholder="Новий пароль (мін. 6 символів)"
-            placeholderTextColor="#6b7280"
-            secureTextEntry
-          />
-          <TextInput
-            style={s.input}
-            value={confPass}
-            onChangeText={setConfPass}
-            placeholder="Повторіть новий пароль"
-            placeholderTextColor="#6b7280"
-            secureTextEntry
-          />
-          {passMsg && (
-            <Text style={[s.passMsg, { color: passMsg.ok ? "#22c55e" : "#f87171" }]}>
-              {passMsg.text}
-            </Text>
-          )}
-          <TouchableOpacity
-            style={s.changePassBtn}
-            onPress={handleChangePassword}
-            disabled={passSaving}
-          >
-            {passSaving
-              ? <ActivityIndicator color="#fff" />
-              : <Text style={s.changePassText}>Змінити пароль</Text>}
-          </TouchableOpacity>
-        </View>
-
-        {/* Розмір шрифту */}
-        <View style={s.section}>
-          <Text style={s.sectionTitle}>🔤 Розмір шрифту</Text>
-          <View style={{ gap: 8 }}>
-            <View style={s.scaleRow}>
-              <Text style={s.scaleLabel}>Поточний розмір</Text>
-              <Text style={[s.scaleLabel, { color: "#3b82f6" }]}>
-                {FONT_SCALES.find((f) => f.value === fontScale)?.label ?? `${fontScale}×`}
-              </Text>
-            </View>
-            <View style={s.scaleOptions}>
-              {FONT_SCALES.map((f) => (
-                <TouchableOpacity
-                  key={f.value}
-                  style={[s.scaleBtn, fontScale === f.value && s.scaleBtnActive]}
-                  onPress={() => setFontScale(f.value)}
-                >
-                  <Text style={[s.scaleBtnText, fontScale === f.value && s.scaleBtnTextActive]}>
-                    {f.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-        </View>
-
-        {/* Локальний сервер */}
-        <View style={s.section}>
-          <Text style={s.sectionTitle}>Локальний сервер</Text>
-          <Text style={s.hint}>Адреса вашого домашнього сервера в Wi-Fi мережі</Text>
-          <View style={s.urlRow}>
-            <TextInput
-              style={[s.input, { flex: 1 }]}
-              value={urlInput}
-              onChangeText={setUrlInput}
-              placeholder="http://192.168.1.34"
-              placeholderTextColor="#6b7280"
-              autoCapitalize="none"
-              keyboardType="url"
-            />
-            <TouchableOpacity style={s.saveBtn} onPress={saveUrl}>
-              <Text style={s.saveBtnText}>OK</Text>
-            </TouchableOpacity>
-          </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
-            <View style={{
-              width: 8, height: 8, borderRadius: 4,
-              backgroundColor: localOnline === null ? "#6b7280" : localOnline ? "#22c55e" : "#f87171",
-            }} />
-            <Text style={s.currentUrl}>
-              {localOnline === null ? "Перевірка..." : localOnline ? "Сервер доступний" : "Сервер недоступний"} · {localUrl}
-            </Text>
-          </View>
-        </View>
-
-        {/* GPS трекінг телефону */}
-        <View style={s.section}>
-          <Text style={s.sectionTitle}>📍 GPS трекінг телефону</Text>
-          <Text style={s.hint}>Телефон надсилає координати на сервер раз на хвилину</Text>
-          <View style={s.featureRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={s.featureLabel}>Фоновий трекінг</Text>
-              <Text style={s.featureDesc}>
-                {phoneTracking ? "✅ Активний — видно на карті як 📱 Телефон" : "Вимкнено"}
-              </Text>
-            </View>
-            <Switch
-              value={phoneTracking}
-              onValueChange={handlePhoneTracking}
-              trackColor={{ false: "#4b5563", true: "#1d4ed8" }}
-              thumbColor="#fff"
-            />
-          </View>
-        </View>
-
-        {/* Функції */}
-        <View style={s.section}>
-          <Text style={s.sectionTitle}>Функції</Text>
-          <Text style={s.hint}>Вмикайте тільки ті вкладки які вам потрібні</Text>
-          {FEATURES.map((f) => (
-            <View key={f.key} style={s.featureRow}>
+        {/* Розділи */}
+        <SectionTitle>Розділи</SectionTitle>
+        <View style={s.group}>
+          {FEATURES.map((f, i) => (
+            <View key={f.key} style={[s.groupRow, i > 0 && s.groupDivider]}>
+              <Text style={s.rowIcon}>{f.icon}</Text>
               <View style={{ flex: 1 }}>
                 <Text style={s.featureLabel}>{f.label}</Text>
                 <Text style={s.featureDesc}>{f.desc}</Text>
               </View>
               <Switch
-                value={features[f.key]}
+                value={!!features[f.key]}
                 onValueChange={() => toggleFeature(f.key)}
-                trackColor={{ false: "#4b5563", true: "#1d4ed8" }}
+                trackColor={{ false: "#4b5563", true: colors.primaryStrong }}
                 thumbColor="#fff"
               />
             </View>
           ))}
         </View>
 
-        {/* Debug */}
-        <View style={s.section}>
-          <Text style={s.sectionTitle}>🐛 Дебаг</Text>
-          <Text style={s.hint}>Логи для діагностики проблем</Text>
+        {/* Домашній сервер */}
+        <SectionTitle>Домашній сервер</SectionTitle>
+        <View style={s.urlRow}>
+          <TextInput
+            style={[s.input, { flex: 1 }]}
+            value={urlInput}
+            onChangeText={setUrlInput}
+            placeholder="http://192.168.1.34"
+            placeholderTextColor={colors.textFaint}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            onSubmitEditing={saveUrl}
+          />
+          <Button title="Зберегти" onPress={saveUrl} disabled={urlInput.trim().replace(/\/$/, "") === localUrl} />
         </View>
-      </ScrollView>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: serverStatus.c }} />
+          <Text style={s.hint}>{serverStatus.t} · {localUrl}</Text>
+        </View>
 
-      <DebugPanel />
-    </SafeAreaView>
+        {/* GPS трекінг телефону */}
+        <SectionTitle>Геолокація телефону</SectionTitle>
+        <View style={s.group}>
+          <View style={s.groupRow}>
+            <Text style={s.rowIcon}>📍</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={s.featureLabel}>Фоновий трекінг</Text>
+              <Text style={s.featureDesc}>
+                {phoneTracking ? "Увімкнено — телефон видно на карті як 📱" : "Координати раз на хвилину на карту «Трекінгу»"}
+              </Text>
+            </View>
+            <Switch
+              value={phoneTracking}
+              onValueChange={handlePhoneTracking}
+              trackColor={{ false: "#4b5563", true: colors.primaryStrong }}
+              thumbColor="#fff"
+            />
+          </View>
+        </View>
+
+        {/* Акаунт */}
+        <SectionTitle>Акаунт</SectionTitle>
+        <View style={s.group}>
+          <View style={s.groupRow}>
+            <Text style={s.rowIcon}>👤</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={s.featureDesc}>Ви увійшли як</Text>
+              <Text style={s.featureLabel} numberOfLines={1}>{user?.email || "—"}</Text>
+            </View>
+          </View>
+          <TouchableOpacity style={[s.groupRow, s.groupDivider]} onPress={() => { setPassOpen((v) => !v); setPassMsg(null); }}>
+            <Text style={s.rowIcon}>🔑</Text>
+            <Text style={[s.featureLabel, { flex: 1 }]}>Змінити пароль</Text>
+            <Text style={s.chevron}>{passOpen ? "⌃" : "›"}</Text>
+          </TouchableOpacity>
+          {passOpen && (
+            <View style={[s.groupDivider, { padding: space.lg, gap: space.sm }]}>
+              <TextInput style={s.input} value={curPass} onChangeText={setCurPass}
+                placeholder="Поточний пароль" placeholderTextColor={colors.textFaint} secureTextEntry autoComplete="current-password" />
+              <TextInput style={s.input} value={newPass} onChangeText={setNewPass}
+                placeholder="Новий пароль (мін. 6 символів)" placeholderTextColor={colors.textFaint} secureTextEntry autoComplete="new-password" />
+              <TextInput style={s.input} value={confPass} onChangeText={setConfPass}
+                placeholder="Повторіть новий пароль" placeholderTextColor={colors.textFaint} secureTextEntry autoComplete="new-password" />
+              {passMsg && (
+                <Text style={[s.passMsg, { color: passMsg.ok ? colors.success : colors.danger }]}>{passMsg.text}</Text>
+              )}
+              <Button title="Зберегти пароль" onPress={handleChangePassword} loading={passSaving} />
+            </View>
+          )}
+        </View>
+        <Button title="Вийти з акаунту" variant="danger" onPress={handleLogout} />
+
+        {/* Діагностика — журнал не на видноті, але під рукою */}
+        <SectionTitle>Додатково</SectionTitle>
+        <ListRow icon="🩺" title="Діагностика" desc="Журнал помилок для розбору проблем"
+          onPress={() => router.push("/(tabs)/more/diagnostics")} />
+      </ScrollView>
+    </View>
   );
 }

@@ -1,14 +1,18 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   View, Text, StyleSheet, FlatList, TextInput,
   TouchableOpacity, KeyboardAvoidingView, Platform,
-  ActivityIndicator, Modal, ScrollView,
+  ActivityIndicator, Modal, ScrollView, Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuthStore } from "../../src/store/useAuthStore";
 import { useSettingsStore } from "../../src/store/useSettingsStore";
 import { api } from "../../src/services/api";
 import { fs } from "../../src/utils/font";
+import { usePolling } from "../../src/hooks/usePolling";
+
+// Разові помилки — у журнал (без 401/мережі, що й так обробляються централізовано)
+const logQuiet = (label) => (err) => { if (!err?.silent && !err?.network) console.warn(`${label}: ${err.message}`); };
 
 const AI_USER = { _id: "ai", email: "ai@agent.local" };
 
@@ -17,11 +21,11 @@ function makeStyles(scale) {
     container: { flex: 1, backgroundColor: "#111827" },
 
     // Таби
-    header:        { borderBottomWidth: 1, borderBottomColor: "#374151", paddingVertical: 8, paddingLeft: 12, minHeight: fs(48, scale) },
-    tab:           { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 16, backgroundColor: "#1f2937", flexDirection: "row", alignItems: "center", gap: 4 },
+    header:        { borderBottomWidth: 1, borderBottomColor: "#374151", paddingVertical: 8, paddingLeft: 12 },
+    tab:           { paddingHorizontal: 14, minHeight: 38, borderRadius: 19, backgroundColor: "#1f2937", flexDirection: "row", alignItems: "center", gap: 6 },
     tabActive:     { backgroundColor: "#1d4ed8" },
     tabAI:         { backgroundColor: "#6b21a8" },
-    tabText:       { color: "#9ca3af", fontSize: fs(12, scale) },
+    tabText:       { color: "#9ca3af", fontSize: fs(13, scale) },
     tabTextActive: { color: "#fff", fontWeight: "600" },
     badge:         { backgroundColor: "#ef4444", borderRadius: 8, paddingHorizontal: 5, paddingVertical: 1 },
     badgeText:     { color: "#fff", fontSize: fs(10, scale) },
@@ -41,14 +45,14 @@ function makeStyles(scale) {
     inputRow:    { flexDirection: "row", padding: 10, gap: 8, borderTopWidth: 1, borderTopColor: "#374151", alignItems: "flex-end" },
     input:       { flex: 1, backgroundColor: "#1f2937", color: "#fff", borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10, fontSize: fs(14, scale), borderWidth: 1, borderColor: "#374151" },
     inputAI:     { borderColor: "#7e22ce" },
-    sendBtn:     { backgroundColor: "#3b82f6", width: fs(40, scale), height: fs(40, scale), borderRadius: fs(20, scale), justifyContent: "center", alignItems: "center" },
+    sendBtn:     { backgroundColor: "#3b82f6", width: Math.max(44, fs(40, scale)), height: Math.max(44, fs(40, scale)), borderRadius: Math.max(22, fs(20, scale)), justifyContent: "center", alignItems: "center" },
     sendBtnAI:   { backgroundColor: "#7e22ce" },
     sendBtnDisabled: { opacity: 0.4 },
     sendIcon:    { color: "#fff", fontSize: fs(14, scale) },
 
     // UserPicker
     pickerHeader:  { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, borderBottomWidth: 1, borderBottomColor: "#374151" },
-    pickerClose:   { color: "#9ca3af", fontSize: fs(18, scale) },
+    pickerClose:   { color: "#9ca3af", fontSize: fs(18, scale), minWidth: 44, minHeight: 44, textAlign: "center", textAlignVertical: "center" },
     pickerTitle:   { color: "#fff", fontWeight: "700", fontSize: fs(16, scale) },
     searchInput:   { backgroundColor: "#1f2937", color: "#fff", borderRadius: 10, padding: 12, fontSize: fs(14, scale), borderWidth: 1, borderColor: "#374151" },
     userItem:      { backgroundColor: "#1f2937", borderRadius: 10, padding: 14, borderWidth: 1, borderColor: "#374151" },
@@ -80,7 +84,7 @@ function UserPicker({ visible, onClose, onSelect }) {
 
   useEffect(() => {
     if (!visible) return;
-    api.getChatUsers(search).then(setUsers).catch(console.error);
+    api.getChatUsers(search).then(setUsers).catch(logQuiet("Чат: пошук"));
   }, [visible, search]);
 
   return (
@@ -132,47 +136,44 @@ export default function ChatScreen() {
   const [sending, setSending] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
   const listRef = useRef(null);
-  const intervalRef = useRef(null);
 
   const isAIChat = selectedUser?._id === "ai";
 
-  // Список юзерів + непрочитані (не для AI чату)
+  // Список співрозмовників (не для AI чату)
   useEffect(() => {
     if (isAIChat) return;
-    api.getChatUsers().then(setUsers).catch(console.error);
-    const loadUnread = () => {
-      api.getChatUnread().then((data) => {
-        const map = {};
-        data.forEach((d) => { map[d._id] = d.count; });
-        setUnread(map);
-      }).catch(console.error);
-    };
-    loadUnread();
-    const t = setInterval(loadUnread, 10000);
-    return () => clearInterval(t);
+    api.getChatUsers().then(setUsers).catch(logQuiet("Чат: список"));
   }, [isAIChat]);
 
-  // Повідомлення
-  const loadMessages = useCallback(() => {
-    if (isAIChat) return;
-    api.getChatMessages(selectedUser?._id)
-      .then((data) => {
-        setMessages(data);
-        setLoading(false);
-        if (selectedUser) setUnread((prev) => ({ ...prev, [selectedUser._id]: 0 }));
-      })
-      .catch((err) => { console.error("Chat load:", err.message); setLoading(false); });
-  }, [selectedUser, isAIChat]);
+  // Непрочитані — раз на 10 с, лише поки вкладка відкрита (бекоф при помилках)
+  usePolling(async () => {
+    const data = await api.getChatUnread();
+    const map = {};
+    data.forEach((d) => { map[d._id] = d.count; });
+    setUnread(map);
+  }, 10000, { enabled: !isAIChat, label: "Чат: непрочитані" });
 
+  // Повідомлення — раз на 3 с; при зміні діалогу список очищається
+  const dialogId = selectedUser?._id || null;
   useEffect(() => {
     if (isAIChat) { setLoading(false); return; }
     setLoading(true);
     setMessages([]);
-    loadMessages();
-    clearInterval(intervalRef.current);
-    intervalRef.current = setInterval(loadMessages, 3000);
-    return () => clearInterval(intervalRef.current);
-  }, [loadMessages, isAIChat]);
+  }, [dialogId, isAIChat]);
+
+  const dialogRef = useRef(dialogId);
+  dialogRef.current = dialogId;
+  usePolling(async () => {
+    const asked = dialogId;
+    try {
+      const data = await api.getChatMessages(asked || undefined);
+      if (dialogRef.current !== asked) return; // відповідь для попереднього діалогу
+      setMessages(data);
+      if (asked) setUnread((prev) => ({ ...prev, [asked]: 0 }));
+    } finally {
+      if (dialogRef.current === asked) setLoading(false);
+    }
+  }, 3000, { enabled: !isAIChat, label: "Чат", resetKey: dialogId });
 
   async function send() {
     const msg = text.trim();
@@ -222,7 +223,7 @@ export default function ChatScreen() {
       setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
     } catch (err) {
       setText(msg);
-      console.error("Chat send:", err.message);
+      if (!err?.silent) Alert.alert("Не надіслано", err.network ? "Немає зв'язку з сервером. Спробуйте ще раз." : err.message);
     } finally {
       setSending(false);
     }
@@ -235,7 +236,8 @@ export default function ChatScreen() {
   }
 
   return (
-    <SafeAreaView style={s.container} edges={["top", "bottom"]}>
+    // Безпечні зони вже враховані: верх — макетом вкладок, низ — нижньою панеллю
+    <View style={s.container}>
       {/* Таби розмов — зовні KAV, щоб не зміщувались при клавіатурі */}
       <View style={s.header}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: "row", gap: 6, alignItems: "center", paddingRight: 8 }}>
@@ -344,6 +346,6 @@ export default function ChatScreen() {
           selectUser(u);
         }}
       />
-    </SafeAreaView>
+    </View>
   );
 }

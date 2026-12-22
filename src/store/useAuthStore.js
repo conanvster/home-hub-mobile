@@ -5,6 +5,8 @@ export const useAuthStore = create((set, get) => ({
   token: null,
   user: null,
   isLoading: true,
+  // Повідомлення для екрана входу (напр. «Сесія закінчилась — увійдіть знову»)
+  notice: null,
 
   init: async () => {
     try {
@@ -19,11 +21,14 @@ export const useAuthStore = create((set, get) => ({
 
   login: async (token, user) => {
     await AsyncStorage.setItem("auth", JSON.stringify({ token, user }));
-    set({ token, user });
+    set({ token, user, notice: null });
   },
 
-  logout: async () => {
+  // reason — текст для екрана входу; без нього звичайний вихід
+  logout: async (reason) => {
     await AsyncStorage.removeItem("auth");
-    set({ token: null, user: null });
+    set({ token: null, user: null, notice: typeof reason === "string" ? reason : null });
   },
+
+  clearNotice: () => set({ notice: null }),
 }));

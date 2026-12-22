@@ -413,8 +413,9 @@ export default function KanbanScreen() {
       setTasks(Array.isArray(t) ? t : []);
       setCategories(Array.isArray(c) ? c : []);
     } catch (err) {
-      console.error("Kanban load error:", err.message);
-      setError(err.message);
+      if (err?.sessionExpired) return;
+      if (!err?.network) console.warn("Канбан:", err.message);
+      setError(err.network ? "Немає зв'язку з сервером" : err.message);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -479,7 +480,7 @@ export default function KanbanScreen() {
   const colTasks = tasks.filter((t) => t.column === activeCol);
 
   return (
-    <SafeAreaView style={s.container}>
+    <View style={s.container}>
       {/* Хедер */}
       <View style={s.header}>
         <Text style={s.headerTitle}>📋 Канбан</Text>
@@ -499,13 +500,13 @@ export default function KanbanScreen() {
           style={[s.toggleBtn, viewMode === "swimlane" && s.toggleBtnActive]}
           onPress={() => setViewMode("swimlane")}
         >
-          <Text style={[s.toggleText, viewMode === "swimlane" && s.toggleTextActive]}>🏊 Swimlane</Text>
+          <Text style={[s.toggleText, viewMode === "swimlane" && s.toggleTextActive]}>💡 За ідеями</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[s.toggleBtn, viewMode === "column" && s.toggleBtnActive]}
           onPress={() => setViewMode("column")}
         >
-          <Text style={[s.toggleText, viewMode === "column" && s.toggleTextActive]}>📑 Колонки</Text>
+          <Text style={[s.toggleText, viewMode === "column" && s.toggleTextActive]}>📑 За статусом</Text>
         </TouchableOpacity>
       </View>
 
@@ -627,7 +628,7 @@ export default function KanbanScreen() {
           onDelete={deleteTask}
         />
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -636,23 +637,23 @@ function makeStyles(scale) {
     container:    { flex: 1, backgroundColor: "#111827" },
 
     // Хедер
-    header:       { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: "#374151" },
+    header:       { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 6, minHeight: 52, borderBottomWidth: 1, borderBottomColor: "#374151" },
     headerTitle:  { fontSize: fs(18, scale), fontWeight: "700", color: "#fff" },
-    addBtn:       { backgroundColor: "#1d4ed8", borderRadius: 20, paddingHorizontal: 12, paddingVertical: 7 },
-    addBtnIdea:   { backgroundColor: "#78350f", borderRadius: 20, paddingHorizontal: 12, paddingVertical: 7 },
-    addBtnText:   { color: "#fff", fontSize: fs(12, scale), fontWeight: "600" },
-    addBtnIdeaText:{ color: "#fcd34d", fontSize: fs(12, scale), fontWeight: "600" },
+    addBtn:       { backgroundColor: "#1d4ed8", borderRadius: 20, paddingHorizontal: 14, minHeight: 40, justifyContent: "center" },
+    addBtnIdea:   { backgroundColor: "#78350f", borderRadius: 20, paddingHorizontal: 14, minHeight: 40, justifyContent: "center" },
+    addBtnText:   { color: "#fff", fontSize: fs(13, scale), fontWeight: "600" },
+    addBtnIdeaText:{ color: "#fcd34d", fontSize: fs(13, scale), fontWeight: "600" },
 
     // Перемикач режиму
     viewToggle:       { flexDirection: "row", backgroundColor: "#1f2937", margin: 12, borderRadius: 12, padding: 3, gap: 3 },
-    toggleBtn:        { flex: 1, paddingVertical: 7, borderRadius: 10, alignItems: "center" },
+    toggleBtn:        { flex: 1, minHeight: 40, borderRadius: 10, alignItems: "center", justifyContent: "center" },
     toggleBtnActive:  { backgroundColor: "#374151" },
     toggleText:       { color: "#6b7280", fontSize: fs(13, scale) },
     toggleTextActive: { color: "#fff", fontWeight: "600" },
 
     // Таби колонок
-    tabs:         { borderBottomWidth: 1, borderBottomColor: "#374151", paddingVertical: 6, maxHeight: fs(52, scale), flexGrow: 0 },
-    tab:          { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: "#1f2937", flexDirection: "row", alignItems: "center", gap: 4 },
+    tabs:         { borderBottomWidth: 1, borderBottomColor: "#374151", paddingVertical: 6, flexGrow: 0 },
+    tab:          { paddingHorizontal: 14, minHeight: 38, borderRadius: 20, backgroundColor: "#1f2937", flexDirection: "row", alignItems: "center", gap: 4 },
     tabActive:    { backgroundColor: "#1d4ed8" },
     tabText:      { color: "#9ca3af", fontSize: fs(13, scale) },
     tabTextActive:{ color: "#fff", fontWeight: "600" },

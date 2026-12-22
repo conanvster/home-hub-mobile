@@ -1,18 +1,125 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useAuthStore } from "../store/useAuthStore";
 
 // Базова URL — хмарний сервер (авторизація, трекери, зони)
 // Локальний сервер для HA, Kanban — задається в налаштуваннях
 export const CLOUD_BASE = "https://mytracking.com.ua/api";
 
-async function getToken() {
+// ── Сесія ──────────────────────────────────────────────────────
+// Хмара видає JWT на 7 днів. Відповідь 401 на запит із токеном → одна спроба
+// POST /auth/refresh (паралельні 401 чекають той самий refresh) → повтор запиту.
+// Не вдалося оновити → вихід і екран входу з повідомленням «Сесія закінчилась».
+
+async function readAuth() {
   try {
     const raw = await AsyncStorage.getItem("auth");
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed?.token || null;
+    return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
+}
+
+async function getToken() {
+  return (await readAuth())?.token || null;
+}
+
+// Розбір JWT без бібліотеки: { exp, iat } у секундах або null.
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function b64urlDecode(str) {
+  const clean = str.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+  let bits = 0, value = 0, out = "";
+  for (const ch of clean) {
+    const idx = B64.indexOf(ch);
+    if (idx < 0) continue;
+    value = (value << 6) | idx;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out += String.fromCharCode((value >> bits) & 0xff);
+    }
+  }
+  return out;
+}
+export function decodeJwt(token) {
+  try {
+    const part = String(token).split(".")[1];
+    if (!part) return null;
+    const json = decodeURIComponent(
+      b64urlDecode(part).split("").map((c) => "%" + c.charCodeAt(0).toString(16).padStart(2, "0")).join("")
+    );
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+function isExpired(token) {
+  const exp = decodeJwt(token)?.exp;
+  return typeof exp === "number" && exp * 1000 <= Date.now();
+}
+
+let refreshPromise = null; // спільний для всіх паралельних 401
+let expiredHandled = false;
+
+// Один запит POST /auth/refresh. Повертає "ok" | "expired" | "offline" | "unavailable".
+async function doRefresh(oldToken) {
+  let res;
+  try {
+    res = await fetch(`${CLOUD_BASE}/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${oldToken}` },
+    });
+  } catch {
+    return "offline"; // немає мережі — сесію не чіпаємо
+  }
+  if (res.status === 401 || res.status === 403) return "expired";
+  if (!res.ok) return "unavailable"; // 404 (ще не розгорнуто) / 5xx
+  try {
+    const data = await res.json();
+    if (!data?.token) return "unavailable";
+    const prev = await readAuth();
+    await useAuthStore.getState().login(data.token, data.user || prev?.user || null);
+    return "ok";
+  } catch {
+    return "unavailable";
+  }
+}
+
+export function refreshToken(oldToken) {
+  if (!refreshPromise) {
+    refreshPromise = doRefresh(oldToken).finally(() => {
+      // невелика пауза, щоб запити, які прийшли «на хвості», не робили другий refresh
+      setTimeout(() => { refreshPromise = null; }, 2000);
+    });
+  }
+  return refreshPromise;
+}
+
+// Сесія скінчилась: вихід один раз; макет вкладок сам переведе на екран входу.
+export async function sessionExpired() {
+  if (expiredHandled) return;
+  expiredHandled = true;
+  try {
+    await useAuthStore.getState().logout("Сесія закінчилась — увійдіть знову");
+  } finally {
+    setTimeout(() => { expiredHandled = false; }, 3000);
+  }
+}
+
+// Тихе оновлення при старті й поверненні з фону: токену більше доби → refresh;
+// уже прострочений → refresh (сервер скаже 401) → вихід.
+const DAY = 24 * 3600 * 1000;
+export async function refreshIfStale() {
+  const token = await getToken();
+  if (!token) return;
+  const p = decodeJwt(token);
+  if (!p) return;
+  const now = Date.now();
+  const expired = typeof p.exp === "number" && p.exp * 1000 <= now;
+  const old = typeof p.iat === "number" && now - p.iat * 1000 > DAY;
+  if (!expired && !old) return;
+  const r = await refreshToken(token);
+  // "unavailable" (refresh ще не розгорнуто) + прострочений токен — теж вихід; без мережі — чекаємо
+  if (r === "expired" || (r === "unavailable" && expired)) await sessionExpired();
 }
 
 async function getLocalBase() {
@@ -25,16 +132,50 @@ async function getLocalBase() {
   }
 }
 
+function makeError(message, extra) {
+  const err = new Error(message);
+  Object.assign(err, extra);
+  return err;
+}
+
+async function rawRequest(url, options, token) {
+  const { noRefresh, headers, ...rest } = options;
+  try {
+    return await fetch(url, {
+      ...rest,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...headers,
+      },
+    });
+  } catch (e) {
+    // мережева помилка: опитування мають робити паузу, а не спамити
+    throw makeError("Немає зв'язку з сервером", { network: true, cause: e });
+  }
+}
+
 async function request(base, path, options = {}) {
+  const url = `${base}${path}`;
   const token = await getToken();
-  const res = await fetch(`${base}${path}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers,
-    },
-  });
+  let res = await rawRequest(url, options, token);
+
+  if (res.status === 401 && token && !options.noRefresh) {
+    // токен уже оновив інший запит, поки цей був у дорозі → просто повторити з новим
+    const current = await getToken();
+    const r = current && current !== token ? "ok" : await refreshToken(token);
+    if (r === "ok") {
+      res = await rawRequest(url, options, await getToken()); // одна повторна спроба
+    } else if (r === "expired" || (r === "unavailable" && isExpired(token))) {
+      await sessionExpired();
+      throw makeError("Сесія закінчилась — увійдіть знову", { status: 401, sessionExpired: true, silent: true });
+    }
+    // токен ще дійсний (напр. 401 «невірний пароль») або немає мережі — віддаємо помилку як є
+  } else if (res.status === 401 && !token) {
+    // після виходу запити ще можуть «долітати» — тихо
+    throw makeError("Не авторизовано", { status: 401, sessionExpired: true, silent: true });
+  }
+
   if (!res.ok) {
     let message;
     try {
@@ -43,9 +184,7 @@ async function request(base, path, options = {}) {
     } catch {
       message = `HTTP ${res.status}`;
     }
-    const err = new Error(message);
-    err.status = res.status;
-    throw err;
+    throw makeError(message, { status: res.status });
   }
   return res.json();
 }
@@ -62,7 +201,7 @@ async function localReq(path, options) {
 export const api = {
   // ── Auth (cloud) ────────────────────────────────────────────
   login: (email, password) =>
-    cloudReq("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+    cloudReq("/auth/login", { method: "POST", noRefresh: true, body: JSON.stringify({ email, password }) }),
 
   getMe: () => cloudReq("/auth/me"),
 

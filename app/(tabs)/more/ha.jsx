@@ -3,9 +3,9 @@ import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   Switch, RefreshControl, Image, ActivityIndicator,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import BackTitle from "../../../src/components/BackTitle";
+import { ScreenHeader } from "../../../src/components/ui";
 import { api } from "../../../src/services/api";
+import { usePolling } from "../../../src/hooks/usePolling";
 import { useSettingsStore } from "../../../src/store/useSettingsStore";
 
 const DEVICE_CLASS_ICON = {
@@ -138,29 +138,24 @@ export default function HAScreen() {
   const [triggering, setTriggering] = useState(null);
   const [camTs, setCamTs] = useState(Date.now());
 
-  const load = useCallback(async () => {
-    console.log("HA load: localUrl =", localUrl);
+  const fetchStates = useCallback(async () => {
     try {
       const data = await api.haStates();
-      console.log("HA states count:", data?.length);
       setStates(data);
       setError(null);
     } catch (err) {
-      console.error("HA load error:", err.message, err);
-      setError(err.message);
+      if (!err?.sessionExpired) setError(err.network ? "Немає зв'язку з домашнім сервером" : err.message);
+      throw err;
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
+  const load = useCallback(() => fetchStates().catch(() => {}), [fetchStates]);
 
-  useEffect(() => {
-    if (localOnline === false) return; // не поллити якщо сервер офлайн
-    load();
-    const stateTimer = setInterval(load, 10000);
-    const camTimer = setInterval(() => setCamTs(Date.now()), 5000);
-    return () => { clearInterval(stateTimer); clearInterval(camTimer); };
-  }, [load, localOnline]);
+  // не опитувати, якщо сервер офлайн; помилки — з бекофом, без спаму в журнал
+  usePolling(fetchStates, 10000, { enabled: localOnline !== false, label: "Дім" });
+  usePolling(async () => setCamTs(Date.now()), 5000, { enabled: localOnline !== false, label: "Камери" });
 
   async function toggle(state) {
     setToggling(state.entity_id);
@@ -192,11 +187,10 @@ export default function HAScreen() {
   const automations = states.filter((s) => s.entity_id.startsWith("automation."));
 
   return (
-    <SafeAreaView style={s.container}>
-      <View style={s.header}>
-        <BackTitle title="🏡 Дім" style={s.headerTitle} />
-        {loading && !refreshing && <ActivityIndicator size="small" color="#3b82f6" />}
-      </View>
+    <View style={s.container}>
+      <ScreenHeader title="Дім" back right={<>
+          {loading && !refreshing && <ActivityIndicator size="small" color="#3b82f6" />}
+        </>} />
 
       <ScrollView
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor="#3b82f6" />}
@@ -254,7 +248,7 @@ export default function HAScreen() {
           <Text style={s.empty}>Немає entities в Home Assistant</Text>
         )}
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 

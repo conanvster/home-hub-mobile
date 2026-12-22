@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import BackTitle from "../../../src/components/BackTitle";
+import { ScreenHeader } from "../../../src/components/ui";
 import { WebView } from "react-native-webview";
 import { useSettingsStore } from "../../../src/store/useSettingsStore";
 
@@ -16,26 +15,24 @@ export default function PhotosScreen() {
 
   if (localOnline === false) {
     return (
-      <SafeAreaView style={s.container}>
-        <View style={s.header}>
-          <BackTitle title="🖼️ Фото" style={s.headerTitle} />
-        </View>
+      <View style={s.container}>
+        <ScreenHeader title="Фото" back />
         <View style={s.center}>
           <Text style={s.offlineText}>📡 Локальний сервер недоступний</Text>
           <Text style={s.offlineHint}>Фото доступні тільки в домашній мережі</Text>
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
   return (
-    <SafeAreaView style={s.container}>
-      <View style={s.header}>
-        <BackTitle title="🖼️ Фото" style={s.headerTitle} />
-        <TouchableOpacity onPress={() => { setError(false); setLoading(true); webRef.current?.reload(); }}>
+    <View style={s.container}>
+      <ScreenHeader title="Фото" back right={
+        <TouchableOpacity onPress={() => { setError(false); setLoading(true); webRef.current?.reload(); }}
+          accessibilityLabel="Оновити" style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
           <Text style={s.reload}>↺</Text>
         </TouchableOpacity>
-      </View>
+      } />
 
       {error ? (
         <View style={s.center}>
@@ -67,7 +64,7 @@ export default function PhotosScreen() {
           />
         </>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 

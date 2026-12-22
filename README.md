@@ -23,21 +23,34 @@ expo-notifications · expo-updates (OTA) · react-native-webview · EAS Build
 | `app/(tabs)/chat.jsx` | Chat with the AI agent |
 | `app/(tabs)/fitness.jsx` | 💪 Форма: day plan, workout log, body metrics, progress, interval timer, exercise library, local reminders (`src/services/fitnessReminders.js`) |
 | `app/(tabs)/more/photos.jsx`, `files.jsx` | Photo library and file storage |
-| `app/(tabs)/more/settings.jsx` | Local server address, font scale, tracking options |
+| `app/(tabs)/more/settings.jsx` | Font scale, sections, local server address, phone tracking, account (password, sign-out) |
+| `app/(tabs)/more/about.jsx` | «Про застосунок»: installed version and in-app update from the home server (`GET /api/app/latest` → download APK → SHA-256 check → system installer) |
+| `app/(tabs)/more/diagnostics.jsx` | Settings → Діагностика: in-memory app log (`src/services/logBuffer.js`) with share/clear |
 
 ## Structure
 
 ```
 app/                  routes (Expo Router): (auth) and (tabs) groups
-src/services/api.js   two back ends: cloud API and local home server, bearer token
+src/services/api.js   two back ends: cloud API and local home server, bearer token;
+                      401 → one shared POST /auth/refresh → retry, else sign-out with a notice;
+                      token older than a day is refreshed silently on start / resume
+src/services/appUpdate.js   APK download with progress, checksum, installer intent
+src/hooks/usePolling.js     polling only while focused and in foreground, back-off on errors
+src/theme/, src/components/ui.jsx   design tokens and shared UI (header, card, button, row, banner)
 src/services/notifications.js
-src/store/            Zustand stores: auth, settings
+src/store/            Zustand stores: auth, settings, update
 src/tasks/locationTask.js   background task that reports the phone's position
 src/components/, src/utils/
 ```
 
 The app talks to two servers: the cloud one (authentication, trackers) and the local home
 server (Home Assistant, kanban), whose address is set in Settings.
+
+## Versions and updates
+
+`app.json` → `expo.version` (versionName) and `expo.android.versionCode`; `eas.json` uses
+`appVersionSource: local`, so raise both by hand before a build. The app compares its
+versionCode with `GET {localUrl}/api/app/latest` and shows «Доступна версія X» on «☰ Ще».
 
 ## Running
 

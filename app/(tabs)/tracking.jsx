@@ -7,6 +7,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { api } from "../../src/services/api";
+import { usePolling } from "../../src/hooks/usePolling";
 
 // ── Утиліти ───────────────────────────────────────────────────
 function formatTime(iso) {
@@ -405,27 +406,26 @@ export default function TrackingScreen() {
   const [error,      setError]      = useState(null);
   const [selected,   setSelected]   = useState(null);
 
-  const load = useCallback(async () => {
+  // fetchLatest кидає помилку далі — для бекофу опитування; load — для «потягни, щоб оновити»
+  const fetchLatest = useCallback(async () => {
     try {
       const data = await api.getLatest();
       setItems(Array.isArray(data) ? data : []);
       setError(null);
     } catch (err) {
-      setError(err.message);
+      if (!err?.sessionExpired) setError(err.network ? "Немає зв'язку з сервером" : err.message);
+      throw err;
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
+  const load = useCallback(() => fetchLatest().catch(() => {}), [fetchLatest]);
 
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 15000);
-    return () => clearInterval(t);
-  }, [load]);
+  usePolling(fetchLatest, 15000, { label: "Трекінг" });
 
   return (
-    <SafeAreaView style={s.container} edges={["bottom"]}>
+    <View style={s.container}>
       {/* Вкладки */}
       <View style={s.tabBar}>
         <TouchableOpacity
@@ -473,14 +473,14 @@ export default function TrackingScreen() {
           onClose={() => setSelected(null)}
         />
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
 const s = StyleSheet.create({
   container:    { flex: 1, backgroundColor: "#111827" },
   tabBar:       { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: "#374151", backgroundColor: "#1f2937" },
-  tabBtn:       { flex: 1, paddingVertical: 12, alignItems: "center" },
+  tabBtn:       { flex: 1, minHeight: 48, alignItems: "center", justifyContent: "center" },
   tabBtnActive: { borderBottomWidth: 2, borderBottomColor: "#3b82f6" },
   tabText:      { color: "#6b7280", fontSize: 14, fontWeight: "500" },
   tabTextActive:{ color: "#3b82f6", fontWeight: "700" },
