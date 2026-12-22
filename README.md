@@ -19,6 +19,7 @@ expo-notifications · expo-updates (OTA) · react-native-webview · EAS Build
 | `app/(tabs)/ha.jsx` | Home Assistant: cameras and devices through the local server |
 | `app/(tabs)/kanban.jsx` | Task board |
 | `app/(tabs)/chat.jsx` | Chat with the AI agent |
+| `app/(tabs)/fitness.jsx` | 💪 Форма: day plan, workout log, body metrics, progress, interval timer, exercise library, local reminders (`src/services/fitnessReminders.js`) |
 | `app/(tabs)/photos.jsx`, `files.jsx` | Photo library and file storage |
 | `app/(tabs)/settings.jsx` | Local server address, font scale, tracking options |
 

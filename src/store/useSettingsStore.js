@@ -13,6 +13,7 @@ const DEFAULTS = {
     chat: true,
     photos: true,
     files: true,
+    fitness: true,
   },
 };
 
@@ -23,7 +24,11 @@ export const useSettingsStore = create((set, get) => ({
   init: async () => {
     try {
       const raw = await AsyncStorage.getItem("settings");
-      if (raw) set(JSON.parse(raw));
+      if (raw) {
+        const saved = JSON.parse(raw);
+        // нові вкладки (напр. «Форма») мають з'явитися й у тих, хто вже зберіг налаштування
+        set({ ...saved, features: { ...DEFAULTS.features, ...(saved.features || {}) } });
+      }
     } catch {}
   },
 

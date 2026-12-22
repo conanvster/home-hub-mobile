@@ -65,7 +65,13 @@ export default function TabsLayout() {
           options={{ title: "💬 Чат", href: cloud(features.chat) }}
         />
 
-        {/* 4. Дім — локально */}
+        {/* 4. Форма — хмара */}
+        <TopTabs.Screen
+          name="fitness"
+          options={{ title: "💪 Форма", href: cloud(features.fitness) }}
+        />
+
+        {/* 5. Дім — локально */}
         <TopTabs.Screen
           name="ha"
           options={{ title: "🏡 Дім", href: local(features.ha) }}

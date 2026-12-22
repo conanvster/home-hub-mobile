@@ -117,6 +117,17 @@ export const api = {
   createZone: (data) => cloudReq("/zones", { method: "POST", body: JSON.stringify(data) }),
   deleteZone: (id) => cloudReq(`/zones/${id}`, { method: "DELETE" }),
 
+  // ── 💪 Форма (cloud) ─────────────────────────────────────────
+  fitLibrary: () => cloudReq("/fitness/library"),
+  fitPlan: (date) => cloudReq(`/fitness/plan${date ? `?date=${date}` : ""}`),
+  fitSaveDay: (date, data) => cloudReq(`/fitness/days/${date}`, { method: "PUT", body: JSON.stringify(data) }),
+  fitWorkouts: () => cloudReq("/fitness/workouts"),
+  fitCreateWorkout: (data) => cloudReq("/fitness/workouts", { method: "POST", body: JSON.stringify(data) }),
+  fitDeleteWorkout: (id) => cloudReq(`/fitness/workouts/${id}`, { method: "DELETE" }),
+  fitSetOverride: (date, workouts, note) =>
+    cloudReq(`/fitness/overrides/${date}`, { method: "PUT", body: JSON.stringify({ workouts, note }) }),
+  fitSummary: () => cloudReq("/fitness/summary"),
+
   // ── AI Agent (cloud) ─────────────────────────────────────────
   agentChat: (message, history) =>
     cloudReq("/agent/chat", { method: "POST", body: JSON.stringify({ message, history }) }),

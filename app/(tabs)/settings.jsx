@@ -18,6 +18,7 @@ const FEATURES = [
   { key: "ha",       label: "🏡 Дім",       desc: "Home Assistant інтеграція (локально)" },
   { key: "kanban",   label: "📋 Канбан",    desc: "Дошка задач (хмара)" },
   { key: "chat",     label: "💬 Чат",       desc: "Сімейний чат (хмара)" },
+  { key: "fitness",  label: "💪 Форма",     desc: "Тренування, журнал, показники, таймер, нагадування (хмара)" },
   { key: "photos",   label: "🖼️ Фото",      desc: "Immich — фотогалерея (локально)" },
   { key: "files",    label: "📁 Файли",     desc: "Filebrowser — файловий менеджер (локально)" },
 ];
