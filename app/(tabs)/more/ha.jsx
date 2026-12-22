@@ -24,13 +24,18 @@ function entityIcon(state) {
   return "📡";
 }
 
+// Пристрій, якого вже немає або який не відповідає: не показуємо — мертві камери motionEye,
+// розібрані ESP, вимкнені розетки лише захаращували екран (22.12.2026).
+const DEAD = ["unavailable", "unknown"];
+const isAlive = (st) => st && !DEAD.includes(st.state);
+
 function friendlyName(state) {
   return state.attributes?.friendly_name || state.entity_id;
 }
 
 // ── Секція ────────────────────────────────────────────────────
-function Section({ title, children, count }) {
-  const [open, setOpen] = useState(true);
+function Section({ title, children, count, defaultOpen = true }) {
+  const [open, setOpen] = useState(defaultOpen);
   if (count === 0) return null;
   return (
     <View style={s.section}>
@@ -131,6 +136,7 @@ export default function HAScreen() {
   const localUrl = useSettingsStore((s) => s.localUrl);
   const localOnline = useSettingsStore((s) => s.localOnline);
   const [states, setStates] = useState([]);
+  const [dashboard, setDashboard] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
@@ -140,8 +146,12 @@ export default function HAScreen() {
 
   const fetchStates = useCallback(async () => {
     try {
-      const data = await api.haStates();
+      const [data, dash] = await Promise.all([
+        api.haStates(),
+        api.haDashboard().catch(() => null), // без дашборду — просто всі живі пристрої
+      ]);
       setStates(data);
+      if (dash) setDashboard(dash);
       setError(null);
     } catch (err) {
       if (!err?.sessionExpired) setError(err.network ? "Немає зв'язку з домашнім сервером" : err.message);
@@ -176,15 +186,29 @@ export default function HAScreen() {
     }
   }
 
-  const cameras = states.filter((s) => s.entity_id.startsWith("camera.") && s.state !== "unavailable");
-  const electric = states.filter((s) => s.entity_id.startsWith("light.") || s.entity_id.startsWith("switch."));
-  const sensors = states.filter(
-    (s) => s.entity_id.startsWith("sensor.") &&
-    s.attributes?.device_class &&
-    !["timestamp"].includes(s.attributes.device_class) &&
-    s.state !== "unavailable"
-  );
-  const automations = states.filter((s) => s.entity_id.startsWith("automation."));
+  const byId = new Map(states.map((x) => [x.entity_id, x]));
+  const alive = states.filter(isAlive);
+  // Камера мертва → її перемикачі (motion detection, movies…) теж прибираємо
+  const deadCams = new Set(states.filter((x) => x.entity_id.startsWith("camera.") && !isAlive(x))
+    .map((x) => x.entity_id.slice(7)));
+  const ofDeadCam = (x) => [...deadCams].some((c) => x.entity_id.startsWith(`switch.${c}_`));
+
+  const cameras = alive.filter((x) => x.entity_id.startsWith("camera."));
+  const electric = alive.filter((x) => /^(light|switch)\./.test(x.entity_id) && !ofDeadCam(x));
+  const sensors = alive.filter((x) => x.entity_id.startsWith("sensor.") &&
+    x.attributes?.device_class && x.attributes.device_class !== "timestamp");
+  const automations = alive.filter((x) => x.entity_id.startsWith("automation."));
+
+  // Головне — блоки, складені на сайті (/ha): лише живі пристрої з них
+  const blocks = (dashboard?.containers || [])
+    .map((c) => ({ ...c, items: (c.entities || []).map((id) => byId.get(id)).filter(isAlive) }))
+    .filter((c) => c.items.length);
+  const hasBlocks = blocks.length > 0;
+  const renderItem = (x) => (/^(light|switch)\./.test(x.entity_id)
+    ? <ToggleCard key={x.entity_id} state={x} onToggle={toggle} toggling={toggling === x.entity_id} />
+    : x.entity_id.startsWith("automation.")
+      ? <AutomationCard key={x.entity_id} state={x} onTrigger={triggerAuto} triggering={triggering === x.entity_id} />
+      : <SensorCard key={x.entity_id} state={x} />);
 
   return (
     <View style={s.container}>
@@ -204,6 +228,13 @@ export default function HAScreen() {
         )}
         {error && localOnline !== false && <Text style={s.error}>❌ {error}</Text>}
 
+        {/* Блоки з сайту */}
+        {blocks.map((c) => (
+          <Section key={c.id} title={c.name} count={c.items.length}>
+            <View style={s.sensorGrid}>{c.items.map(renderItem)}</View>
+          </Section>
+        ))}
+
         {/* Камери */}
         <Section title="📷 Камери" count={cameras.length}>
           {cameras.map((state) => (
@@ -212,7 +243,7 @@ export default function HAScreen() {
         </Section>
 
         {/* Електрика */}
-        <Section title="⚡ Електрика" count={electric.length}>
+        <Section title={hasBlocks ? "⚡ Усі перемикачі" : "⚡ Електрика"} count={electric.length} defaultOpen={!hasBlocks}>
           {electric.map((state) => (
             <ToggleCard
               key={state.entity_id}
@@ -224,7 +255,7 @@ export default function HAScreen() {
         </Section>
 
         {/* Клімат */}
-        <Section title="🌡️ Клімат і сенсори" count={sensors.length}>
+        <Section title={hasBlocks ? "🌡️ Усі сенсори" : "🌡️ Клімат і сенсори"} count={sensors.length} defaultOpen={!hasBlocks}>
           <View style={s.sensorGrid}>
             {sensors.map((state) => (
               <SensorCard key={state.entity_id} state={state} />
@@ -233,7 +264,7 @@ export default function HAScreen() {
         </Section>
 
         {/* Автоматизації */}
-        <Section title="⚙️ Автоматизації" count={automations.length}>
+        <Section title="⚙️ Автоматизації" count={automations.length} defaultOpen={!hasBlocks}>
           {automations.map((state) => (
             <AutomationCard
               key={state.entity_id}
@@ -276,7 +307,7 @@ const s = StyleSheet.create({
   cameraLabel: { color: "#fff", fontSize: 13, padding: 8 },
 
   // Toggle
-  toggleCard: { backgroundColor: "#1f2937", borderRadius: 12, padding: 14, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#374151", marginBottom: 4 },
+  toggleCard: { width: "100%", backgroundColor: "#1f2937", borderRadius: 12, padding: 14, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#374151", marginBottom: 4 },
   toggleCardOn: { borderColor: "#854d0e" },
   entityName: { color: "#fff", fontSize: 14, fontWeight: "500" },
   entityState: { fontSize: 12, marginTop: 2 },
@@ -289,6 +320,6 @@ const s = StyleSheet.create({
   sensorUnit: { color: "#9ca3af", fontSize: 12 },
 
   // Automation
-  autoCard: { backgroundColor: "#1f2937", borderRadius: 12, padding: 14, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#374151", marginBottom: 4 },
+  autoCard: { width: "100%", backgroundColor: "#1f2937", borderRadius: 12, padding: 14, flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: "#374151", marginBottom: 4 },
   triggerBtn: { backgroundColor: "#1d4ed8", borderRadius: 8, paddingHorizontal: 14, paddingVertical: 8, marginLeft: 8 },
 });

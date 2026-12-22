@@ -224,6 +224,7 @@ export const api = {
 
   // ── Home Assistant (local) ───────────────────────────────────
   haStates: () => localReq("/ha/states"),
+  haDashboard: () => localReq("/ha/dashboard"), // той самий набір, що на сайті (/ha)
   haService: (domain, service, data) =>
     localReq(`/ha/services/${domain}/${service}`, { method: "POST", body: JSON.stringify(data) }),
 
