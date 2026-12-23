@@ -274,6 +274,7 @@ export default function ChatScreen() {
     const msg = text.trim();
     if (!msg || sending) return;
     setText("");
+    setInputHeight(42); // Android після очищення не завжди шле onContentSizeChange — поле лишалось високим
     setSending(true);
 
     if (isAIChat) {
@@ -375,7 +376,7 @@ export default function ChatScreen() {
       try { body = JSON.parse(r.body); } catch {}
       if (r.status !== 201 || !body?._id) throw new Error(body?.error || `HTTP ${r.status}`);
       setMessages((prev) => [...prev.filter((m) => m._id !== body._id), body].sort(byTime));
-      if (caption) setText("");
+      if (caption) { setText(""); setInputHeight(42); }
       setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 150);
     } catch (err) {
       Alert.alert("Файл не надіслано", /network|connect|timeout/i.test(err.message) ? "Немає зв'язку з сервером. Спробуйте ще раз." : err.message);

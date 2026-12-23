@@ -11,6 +11,7 @@ import { Image } from "expo-image"; // GIF анімацій вправ (у RN Im
 import { useSettingsStore } from "../../src/store/useSettingsStore";
 import { api, CLOUD_BASE } from "../../src/services/api";
 import { fs } from "../../src/utils/font";
+import { keyboardTop } from "../../src/hooks/useKeyboardInset";
 import { loadReminders, saveReminders } from "../../src/services/fitnessReminders";
 
 // ── утиліти ──────────────────────────────────────────────────────────────────
@@ -45,11 +46,11 @@ function useKeyboardScroll() {
   const y = useRef(0);
   useEffect(() => {
     const fit = () => {
-      const m = Keyboard.metrics?.();
+      const top = keyboardTop(Keyboard.metrics?.());
       const input = TextInput.State?.currentlyFocusedInput?.();
-      if (!m || !input?.measureInWindow || !ref.current) return;
+      if (top == null || !input?.measureInWindow || !ref.current) return;
       input.measureInWindow((x, iy, w, h) => {
-        const over = iy + h + 24 - m.screenY;
+        const over = iy + h + 24 - top;
         if (over > 0) ref.current?.scrollTo({ y: y.current + over, animated: true });
       });
     };
@@ -452,7 +453,7 @@ function Today({ s, onLog, onTool, onEdit, reloadKey }) {
 }
 
 // ── Запис тренування ─────────────────────────────────────────────────────────
-function WorkoutLine({ s, w, onDelete }) {
+function WorkoutLine({ s, w, onDelete, onEdit }) {
   const t = w.test || {};
   const testText = [t.pullups != null && `підтяг. ${t.pullups}`, t.pushups != null && `відтиск. ${t.pushups}`, t.plankSec != null && `планка ${t.plankSec} с`, t.burpeesSec != null && `бурпі ${t.burpeesSec} с`].filter(Boolean).join(" · ");
   return (
@@ -1123,5 +1124,19 @@ export default function FitnessScreen() {
       {section === "library" && <Library s={s} library={library} onTool={openTool} />}
       {section === "remind" && <Reminders s={s} />}
     </KeyboardAvoidingView>
+  );
+}
+
+// Помилка рендеру у вкладці → повідомлення з «Спробувати ще», а не закриття всього застосунку
+// (expo-router підхоплює експорт ErrorBoundary з файла маршруту). 1.4.0 падав на «Форма» саме так.
+export function ErrorBoundary({ error, retry }) {
+  return (
+    <View style={{ flex: 1, backgroundColor: "#111827", padding: 20, justifyContent: "center", gap: 12 }}>
+      <Text style={{ color: "#f87171", fontSize: 18, fontWeight: "700" }}>«Форма» не відкрилась</Text>
+      <Text style={{ color: "#d1d5db" }} selectable>{String(error?.message || error)}</Text>
+      <TouchableOpacity onPress={retry} style={{ backgroundColor: "#1d4ed8", padding: 12, borderRadius: 10, alignItems: "center" }}>
+        <Text style={{ color: "#fff", fontWeight: "700" }}>Спробувати ще</Text>
+      </TouchableOpacity>
+    </View>
   );
 }

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Home Hub",
     "slug": "home-hub-mobile",
-    "version": "1.4.0",
+    "version": "1.4.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -17,7 +17,7 @@
     },
     "android": {
       "package": "ua.com.mytracking.homehub",
-      "versionCode": 6,
+      "versionCode": 7,
       "usesCleartextTraffic": true,
       "adaptiveIcon": {
         "backgroundColor": "#111827",

@@ -39,6 +39,12 @@ export async function registerPushToken() {
 
     console.log("Push token registered:", token.slice(0, 30) + "...");
   } catch (err) {
+    // Віддалені push на Android потребують Firebase (google-services.json + ключ FCM V1 в EAS) — його
+    // ще не налаштовано. Це не збій застосунку: локальні нагадування «Форми» працюють і без нього.
+    if (/FirebaseApp|fcm-credentials/i.test(err.message || "")) {
+      console.warn("Push-сповіщення з сервера вимкнені: на Android не налаштовано Firebase (FCM). Локальні нагадування працюють.");
+      return;
+    }
     console.error("Push token registration failed:", err.message);
   }
 }

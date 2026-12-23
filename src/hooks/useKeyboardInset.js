@@ -18,6 +18,20 @@
 // залежати від відступу.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Dimensions, Keyboard, Platform } from "react-native";
+import { initialWindowMetrics } from "react-native-safe-area-context";
+
+// Верх клавіатури в координатах вікна. На Android edge-to-edge React Native віддає висоту
+// клавіатури БЕЗ нижньої панелі навігації (ime − systemBars), а screenY буває низом екрана —
+// поле лишалось під клавіатурою якраз на висоту панелі ■●◀ (POCO X3 Pro, 23.12.2026, 1.4.0).
+// Тому: екран − висота − панель навігації, і з двох оцінок беремо вищу (запас краще, ніж перекрите поле).
+export function keyboardTop(end) {
+  if (!end) return null;
+  const h = end.height || 0;
+  if (Platform.OS !== "android") return end.screenY > 0 ? end.screenY : Dimensions.get("window").height - h;
+  const nav = initialWindowMetrics?.insets?.bottom || 0;
+  const byHeight = Dimensions.get("screen").height - h - nav;
+  return end.screenY > 0 ? Math.min(end.screenY, byHeight) : byHeight;
+}
 
 export function useKeyboardInset() {
   const ref = useRef(null);
@@ -40,10 +54,7 @@ export function useKeyboardInset() {
     const showEvt = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
     const hideEvt = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
     const onShow = (e) => {
-      const end = e?.endCoordinates || {};
-      const winH = Dimensions.get("window").height;
-      // screenY буває 0 / не задано — тоді від висоти вікна
-      kbTop.current = end.screenY > 0 ? end.screenY : winH - (end.height || 0);
+      kbTop.current = keyboardTop(e?.endCoordinates || {});
       recalc();
       // нижня панель вкладок ховається трохи пізніше — переміряти
       setTimeout(recalc, 120);
