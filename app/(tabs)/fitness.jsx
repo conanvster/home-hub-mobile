@@ -378,6 +378,57 @@ function DailyMin({ s, plan, onCheck, onTool }) {
   );
 }
 
+// «Додатково зробив»: підходи понад план протягом дня — вибрав вправу, вписав скільки, «Додати».
+const fmtExtra = (x) => (x.sec != null ? `${x.sec} с` : `${x.reps}`);
+const fmtHM = (iso) => { const t = iso ? new Date(iso) : null; return t && !Number.isNaN(t.getTime()) ? `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` : ""; };
+function Extras({ s, date, extras, onChange }) {
+  const opts = extras.options || [];
+  const [ex, setEx] = useState(opts[0]?.ex || "");
+  const [val, setVal] = useState("");
+  const [busy, setBusy] = useState(false);
+  const opt = opts.find((o) => o.ex === ex) || opts[0];
+  const isSec = opt?.unit === "sec";
+  async function add() {
+    const v = Number(String(val).replace(",", "."));
+    if (!opt || !(v > 0)) { Alert.alert("Скільки?", isSec ? "Впиши секунди" : "Впиши кількість разів"); return; }
+    setBusy(true);
+    try { onChange(await api.fitAddExtra({ date, ex: opt.ex, [isSec ? "sec" : "reps"]: v })); setVal(""); Vibration.vibrate(20); }
+    catch (e) { Alert.alert("Не збереглось", e.message); } finally { setBusy(false); }
+  }
+  async function del(x) {
+    try { onChange(await api.fitDeleteExtra(x._id)); } catch (e) { Alert.alert("Помилка", e.message); }
+  }
+  return (
+    <View style={s.card}>
+      <Text style={s.h}>➕ Додатково зробив <Text style={s.dim}>за бажанням, понад план</Text></Text>
+      {extras.totals?.length > 0 && (
+        <Text style={[s.t, { color: "#86efac" }]}>{extras.totals.map((t) => `${t.name}: ${t.sec ? `${t.sec} с` : t.reps} (${t.sets} підх.)`).join(" · ")}</Text>
+      )}
+      <View style={s.row}>
+        {opts.map((o) => (
+          <TouchableOpacity key={o.ex} style={[s.chip, opt?.ex === o.ex && s.chipOn]} onPress={() => setEx(o.ex)} accessibilityRole="radio" accessibilityState={{ selected: opt?.ex === o.ex }}>
+            <Text style={s.chipText}>{o.name}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      <View style={[s.row, { flexWrap: "nowrap", alignItems: "center" }]}>
+        <TextInput onFocus={onInputFocus} style={[s.input, { flex: 1 }]} value={val} onChangeText={setVal} keyboardType="number-pad"
+          placeholder={isSec ? "секунд" : "разів"} placeholderTextColor="#6b7280" onSubmitEditing={add} accessibilityLabel={`${opt?.name || ""}: ${isSec ? "секунд" : "разів"}`} />
+        <TouchableOpacity style={[s.btn, busy && { opacity: 0.5 }]} disabled={busy} onPress={add}><Text style={s.btnText}>Додати</Text></TouchableOpacity>
+      </View>
+      {!!opt?.hint && <Text style={s.dim}>Орієнтир на раз: {opt.hint}, не до відмови. Видих на зусиллі, без затримки дихання.</Text>}
+      {[...(extras.items || [])].reverse().map((x) => (
+        <View key={x._id} style={{ flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: 1, borderTopColor: "#374151", paddingTop: 4 }}>
+          <Text style={[s.dim, { width: 44 }]}>{fmtHM(x.at)}</Text>
+          <Text style={[s.t, { flex: 1 }]}>{x.name}</Text>
+          <Text style={s.blue}>{fmtExtra(x)}</Text>
+          <TouchableOpacity onPress={() => del(x)} hitSlop={8} style={s.toolBtn} accessibilityLabel={`Видалити: ${x.name} ${fmtExtra(x)}`}><Text style={{ color: "#f87171" }}>✕</Text></TouchableOpacity>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 function Today({ s, onLog, onTool, onEdit, reloadKey }) {
   const kb = useKeyboardScroll();
   const [date, setDate] = useState(kyivToday());
@@ -439,6 +490,7 @@ function Today({ s, onLog, onTool, onEdit, reloadKey }) {
             <TouchableOpacity style={s.ghost} onPress={() => swap([], "")}><Text style={s.ghostText}>↩︎ Повернути як у програмі</Text></TouchableOpacity>
           )}
           <DailyMin s={s} plan={plan} onCheck={check} onTool={(p) => onTool(p && { ...p, ctx: { ...p.ctx, date } })} />
+          {!!plan.extras && <Extras key={date} s={s} date={date} extras={plan.extras} onChange={(x) => setPlan((p) => (p && p.date === date ? { ...p, extras: { ...p.extras, ...x } } : p))} />}
           <DayForm s={s} date={date} day={plan.day} onSaved={(d) => setPlan({ ...plan, day: d })} />
           {plan.done.length > 0 && (
             <View style={s.card}>

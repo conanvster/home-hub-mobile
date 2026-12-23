@@ -121,6 +121,9 @@ const routes = [
   ["PUT", /^\/fitness\/checks\/[\d-]+$/, { date: FIT.plan.date, done: ["m:cat_cow"], day: FIT.day }],
   ["GET", /^\/fitness\/checks\/[\d-]+$/, { date: FIT.plan.date, done: ["m:cat_cow"] }],
   ["PUT", /^\/fitness\/overrides\/[\d-]+$/, FIT.plan],
+  ["POST", /^\/fitness\/extras$/, FIT.plan.extras],
+  ["DELETE", /^\/fitness\/extras\/\w+$/, FIT.extrasAfter],
+  ["GET", /^\/fitness\/extras\/[\d-]+$/, FIT.plan.extras],
 ];
 
 function makeToken() {
