@@ -282,7 +282,9 @@ export const api = {
   fitLibrary: () => cloudReq("/fitness/library"),
   fitPlan: (date) => cloudReq(`/fitness/plan${date ? `?date=${date}` : ""}`),
   fitSaveDay: (date, data) => cloudReq(`/fitness/days/${date}`, { method: "PUT", body: JSON.stringify(data) }),
-  fitWorkouts: () => cloudReq("/fitness/workouts"),
+  fitWorkouts: (from, to) => cloudReq(`/fitness/workouts${from ? `?from=${from}&to=${to || from}` : ""}`),
+  fitUpdateWorkout: (id, data) => cloudReq(`/fitness/workouts/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  fitSetCheck: (date, key, done) => cloudReq(`/fitness/checks/${date}`, { method: "PUT", body: JSON.stringify({ key, done }) }),
   fitCreateWorkout: (data) => cloudReq("/fitness/workouts", { method: "POST", body: JSON.stringify(data) }),
   fitDeleteWorkout: (id) => cloudReq(`/fitness/workouts/${id}`, { method: "DELETE" }),
   fitSetOverride: (date, workouts, note) =>

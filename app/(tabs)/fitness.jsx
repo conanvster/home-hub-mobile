@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Switch,
-  ActivityIndicator, Alert, Vibration, RefreshControl,
+  ActivityIndicator, Alert, Vibration, RefreshControl, Keyboard, KeyboardAvoidingView,
 } from "react-native";
 import { useFocusEffect } from "expo-router";
+import { requireOptionalNativeModule } from "expo";
 import { Image } from "expo-image"; // GIF анімацій вправ (у RN Image на Android GIF — лише з окремим модулем)
 import { useSettingsStore } from "../../src/store/useSettingsStore";
 import { api, CLOUD_BASE } from "../../src/services/api";
@@ -30,10 +31,88 @@ const TYPE_LABELS = {
 // Верхній ряд — 4 рівні сегменти без прокрутки; рідше потрібне (таймер, довідка, нагадування) — у «Ще».
 const SECTIONS = [["today", "Сьогодні"], ["log", "Журнал"], ["progress", "Прогрес"], ["more", "Ще"]];
 const MORE_ITEMS = [
-  ["timer", "⏱", "Таймер", "Кола, табата, драбина, підходи, EMOM"],
+  ["timer", "⏱", "Таймер і секундомір", "Утримання, підходи з лічильником, секундомір, кола, драбина"],
   ["library", "📚", "Вправи й поради", "Техніка, стоп-сигнали, пульсові зони"],
   ["remind", "🔔", "Нагадування", "Зарядка, тренування, заміри — на телефоні"],
 ];
+
+// Клавіатура не перекриває поле вводу (Android edge-to-edge не стискає вікно): екран обгорнуто в
+// KeyboardAvoidingView, а ScrollView після появи клавіатури / фокусу поля докручує поле над нею.
+const kbListeners = new Set();
+const onInputFocus = () => setTimeout(() => kbListeners.forEach((f) => f()), 300);
+function useKeyboardScroll() {
+  const ref = useRef(null);
+  const y = useRef(0);
+  useEffect(() => {
+    const fit = () => {
+      const m = Keyboard.metrics?.();
+      const input = TextInput.State?.currentlyFocusedInput?.();
+      if (!m || !input?.measureInWindow || !ref.current) return;
+      input.measureInWindow((x, iy, w, h) => {
+        const over = iy + h + 24 - m.screenY;
+        if (over > 0) ref.current?.scrollTo({ y: y.current + over, animated: true });
+      });
+    };
+    kbListeners.add(fit);
+    const sub = Keyboard.addListener("keyboardDidShow", () => setTimeout(fit, 120));
+    return () => { kbListeners.delete(fit); sub.remove(); };
+  }, []);
+  return { ref, onScroll: (e) => { y.current = e.nativeEvent.contentOffset.y; }, scrollEventThrottle: 32, keyboardShouldPersistTaps: "handled" };
+}
+const confirmAsync = (title, msg, ok) => new Promise((res) => Alert.alert(title, msg, [
+  { text: "Скасувати", style: "cancel", onPress: () => res(false) },
+  { text: ok, onPress: () => res(true) },
+], { cancelable: true, onDismiss: () => res(false) }));
+
+// Шкали самопочуття з підписами країв (у даних: біль 0–10, де 0 — не болить; енергія 1–5, де 5 — повний сил).
+// bad: "high" — що більше, то гірше (біль); "low" — що менше, то гірше (енергія, «як пройшло»).
+const SCALES = {
+  pain:    { min: 0, max: 10, lo: "0 — не болить", hi: "10 — дуже болить", bad: "high" },
+  doms:    { min: 0, max: 10, lo: "0 — немає", hi: "10 — дуже сильна", bad: "high" },
+  energy:  { min: 1, max: 5, lo: "1 — без сил", hi: "5 — повний енергії", bad: "low" },
+  feeling: { min: 1, max: 5, lo: "1 — дуже важко", hi: "5 — легко, «міг би ще»", bad: "low" },
+};
+function scaleTone(sc, v) {
+  const r = (v - sc.min) / (sc.max - sc.min);
+  const worse = sc.bad === "high" ? r : 1 - r;
+  return worse > 0.6 ? "#dc2626" : worse > 0.3 ? "#d97706" : "#16a34a";
+}
+// Ряд кнопок-значень; повторний дотик до вибраного — очистити.
+function Scale({ s, label, scale, value, onChange }) {
+  const sc = SCALES[scale];
+  const cur = value === "" || value == null ? null : Number(value);
+  const vals = [];
+  for (let v = sc.min; v <= sc.max; v++) vals.push(v);
+  return (
+    <View style={{ gap: 3, marginBottom: 4 }}>
+      <Text style={s.label}>{label}{cur != null ? <Text style={{ color: "#fff", fontWeight: "700" }}> · {cur}</Text> : null}</Text>
+      <View style={{ flexDirection: "row", gap: 3 }} accessibilityRole="radiogroup">
+        {vals.map((v) => (
+          <TouchableOpacity key={v} onPress={() => onChange(cur === v ? "" : v)} accessibilityRole="radio" accessibilityState={{ selected: cur === v }}
+            style={[s.scaleBtn, cur === v && { backgroundColor: scaleTone(sc, v) }]}>
+            <Text style={[s.scaleTxt, cur === v && { color: "#fff" }]}>{v}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+        <Text style={s.scaleCap}>{sc.lo}</Text><Text style={s.scaleCap}>{sc.hi}</Text>
+      </View>
+    </View>
+  );
+}
+
+// Відмітка «зроблено» — окрема кнопка, щоб не плутати з «▶ як робити»
+function CheckBox({ s, on, onPress, label }) {
+  return (
+    <TouchableOpacity onPress={onPress} hitSlop={8} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={label}
+      style={[s.check, on && s.checkOn]}>
+      <Text style={{ color: on ? "#fff" : "transparent", fontWeight: "800", fontSize: 15 }}>✓</Text>
+    </TouchableOpacity>
+  );
+}
+function ToolBtn({ s, onPress }) {
+  return <TouchableOpacity onPress={onPress} hitSlop={6} style={s.toolBtn} accessibilityLabel="Таймер / секундомір для вправи"><Text style={{ fontSize: 16 }}>⏱</Text></TouchableOpacity>;
+}
 
 function warnings(day) {
   if (!day) return [];
@@ -85,6 +164,13 @@ function makeStyles(k) {
     bar: { height: 8, backgroundColor: "#374151", borderRadius: 4, overflow: "hidden" },
     barFill: { height: 8, backgroundColor: "#22c55e" },
     big: { color: "#fff", fontSize: fs(56, k), fontWeight: "800", textAlign: "center", fontVariant: ["tabular-nums"] },
+    scaleBtn: { flex: 1, minHeight: 34, borderRadius: 6, backgroundColor: "#374151", alignItems: "center", justifyContent: "center" },
+    scaleTxt: { color: "#d1d5db", fontSize: fs(13, Math.min(k, 1.2)), fontWeight: "700" },
+    scaleCap: { color: "#6b7280", fontSize: fs(11, k) },
+    check: { width: 28, height: 28, borderRadius: 6, borderWidth: 2, borderColor: "#6b7280", alignItems: "center", justifyContent: "center" },
+    checkOn: { backgroundColor: "#16a34a", borderColor: "#22c55e" },
+    toolBtn: { backgroundColor: "#374151", borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5 },
+    doneText: { color: "#6b7280", textDecorationLine: "line-through" },
   });
 }
 
@@ -92,7 +178,7 @@ function Num({ s, label, value, onChange, width }) {
   return (
     <View style={width ? { width } : s.cell}>
       <Text style={s.label} numberOfLines={1}>{label}</Text>
-      <TextInput style={s.input} value={value == null ? "" : String(value)} onChangeText={onChange} keyboardType="decimal-pad" />
+      <TextInput onFocus={onInputFocus} style={s.input} value={value == null ? "" : String(value)} onChangeText={onChange} keyboardType="decimal-pad" />
     </View>
   );
 }
@@ -100,9 +186,14 @@ function Num({ s, label, value, onChange, width }) {
 // ── Сьогодні ────────────────────────────────────────────────────────────────
 const F = {
   weight: "Вага, кг", bpSys: "Тиск верх.", bpDia: "Тиск ниж.", restingHr: "Пульс спокою",
-  steps: "Кроки", sleepH: "Сон, год", waterL: "Вода, л", energy: "Енергія 1–5",
-  knee: "Коліно 0–10", back: "Поперек 0–10", stomach: "Шлунок 0–10", doms: "Крепатура 0–10",
+  steps: "Кроки", sleepH: "Сон, год", waterL: "Вода, л", energy: "Енергія",
+  knee: "Коліно", back: "Поперек", stomach: "Шлунок", doms: "Крепатура",
   waist: "Талія, см", chest: "Груди, см", thigh: "Стегно, см", biceps: "Біцепс, см",
+};
+// Самопочуття — шкали кнопками з підписами країв
+const FEEL = {
+  energy: ["⚡ Енергія", "energy"], knee: ["🦵 Біль у коліні", "pain"], back: ["🧍 Біль у попереку", "pain"],
+  stomach: ["Біль у шлунку", "pain"], doms: ["Крепатура (м'язи болять після тренування)", "doms"],
 };
 const B = { morningDone: "Ранкова зарядка", kneeSwelling: "Набряк коліна", backRadiates: "Поперек віддає в ногу" };
 // Групи форми дня: ранок відкрито, решта згорнута з підсумком заповненого.
@@ -158,9 +249,13 @@ function DayForm({ s, date, day, onSaved }) {
           <Fold s={s} title={g.title} summary={summary(g)} open={open[g.key]} onToggle={() => setOpen({ ...open, [g.key]: !open[g.key] })} />
           {open[g.key] && (
             <>
-              <View style={s.grid}>
-                {g.fields.map((k) => <Num key={k} s={s} label={F[k]} value={f[k]} onChange={(v) => setF({ ...f, [k]: v })} />)}
-              </View>
+              {g.key === "feel"
+                ? g.fields.map((k) => <Scale key={k} s={s} label={FEEL[k][0]} scale={FEEL[k][1]} value={f[k]} onChange={(v) => setF({ ...f, [k]: v })} />)
+                : (
+                  <View style={s.grid}>
+                    {g.fields.map((k) => <Num key={k} s={s} label={F[k]} value={f[k]} onChange={(v) => setF({ ...f, [k]: v })} />)}
+                  </View>
+                )}
               {g.bools.map((k) => (
                 <View key={k} style={[s.row, { justifyContent: "space-between", flexWrap: "nowrap" }]}>
                   <Text style={[s.t, { flex: 1 }]}>{B[k]}</Text>
@@ -178,31 +273,39 @@ function DayForm({ s, date, day, onSaved }) {
 }
 
 // Компактна картка плану: назва, вправи по рядку; розминка/заминка — під «Деталі», техніка — дотиком до вправи.
-function PlanCard({ s, w, onLog, onTimer }) {
+function PlanCard({ s, w, onLog, onTool, checks, onCheck }) {
   const [open, setOpen] = useState(null);
   const [details, setDetails] = useState(false);
   const meta = [w.minutes && `~${w.minutes} хв`, w.place, w.items.length && `вправ: ${w.items.length}`].filter(Boolean).join(" · ");
+  const key = (i) => `w:${w.key}:${i}`;
+  const doneN = w.items.filter((_, i) => checks.includes(key(i))).length;
+  const all = w.items.length > 0 && doneN === w.items.length;
   return (
     <View style={s.card}>
       <Text style={s.h}>{w.title}</Text>
       {!!meta && <Text style={s.dim}>{meta}</Text>}
+      {w.items.length > 0 && <Text style={{ color: all ? "#22c55e" : "#9ca3af", fontWeight: "600" }}>{all ? "✓ усе зроблено" : `${doneN}/${w.items.length} зроблено`}</Text>}
       {!!w.note && <Text style={s.amber}>{w.note}</Text>}
       {details && !!w.warmup && <Text style={s.dim}>🔥 {w.warmup}</Text>}
-      {w.items.map((it, i) => (
-        <TouchableOpacity key={i} onPress={() => setOpen(open === i ? null : i)} style={{ borderTopWidth: 1, borderTopColor: "#374151", paddingTop: 5 }}>
-          <View style={[s.row, { flexWrap: "nowrap", justifyContent: "space-between" }]}>
-            <Text style={[s.t, { color: "#fff", flex: 1 }]} numberOfLines={open === i ? undefined : 1}>{i + 1}. {it.name}</Text>
-            <Text style={s.blue}>{it.dose}</Text>
+      {w.items.map((it, i) => {
+        const on = checks.includes(key(i));
+        return (
+          <View key={i} style={{ borderTopWidth: 1, borderTopColor: "#374151", paddingTop: 5, flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
+            <CheckBox s={s} on={on} label={`${it.name}: зроблено`} onPress={() => onCheck(key(i), !on)} />
+            <TouchableOpacity style={{ flex: 1 }} onPress={() => setOpen(open === i ? null : i)}>
+              <Text style={[s.t, { color: "#fff" }, on && s.doneText]} numberOfLines={open === i ? undefined : 2}>{i + 1}. {it.name}  <Text style={s.blue}>{it.dose}</Text></Text>
+              {open !== i && !!it.anim && <Text style={[s.dim, { color: "#93c5fd" }]}>▶ як робити</Text>}
+              {open === i && <ExAnim src={it.anim} />}
+              {open === i && <Text style={s.dim}>{it.rest ? `відпочинок ${it.rest}\n` : ""}{it.how}{"\n"}{it.tags.map((t) => TAGS[t]).join(" · ")}</Text>}
+            </TouchableOpacity>
+            {!!it.tool && <ToolBtn s={s} onPress={() => onTool(toolPreset(it.tool, it.name, { workout: w }))} />}
           </View>
-          {open !== i && !!it.anim && <Text style={[s.dim, { color: "#93c5fd" }]}>▶ як робити</Text>}
-          {open === i && <ExAnim src={it.anim} />}
-          {open === i && <Text style={s.dim}>{it.rest ? `відпочинок ${it.rest}\n` : ""}{it.how}{"\n"}{it.tags.map((t) => TAGS[t]).join(" · ")}</Text>}
-        </TouchableOpacity>
-      ))}
+        );
+      })}
       {details && !!w.cooldown && <Text style={s.dim}>🧊 {w.cooldown}</Text>}
       <View style={s.row}>
         {w.key !== "rest" && <TouchableOpacity style={s.btn} onPress={() => onLog(w)}><Text style={s.btnText}>✍️ Записати</Text></TouchableOpacity>}
-        {w.timer && <TouchableOpacity style={s.ghost} onPress={() => onTimer(w.timer)}><Text style={s.ghostText}>⏱ Таймер</Text></TouchableOpacity>}
+        {w.timer && <TouchableOpacity style={s.ghost} onPress={() => onTool({ mode: "intervals", opts: w.timer, name: w.title, ctx: { daily: true } })}><Text style={s.ghostText}>⏱ Таймер</Text></TouchableOpacity>}
         {(!!w.warmup || !!w.cooldown) && <TouchableOpacity style={s.ghost} onPress={() => setDetails(!details)}><Text style={s.ghostText}>{details ? "Сховати" : "Розминка"} {details ? "▴" : "▾"}</Text></TouchableOpacity>}
       </View>
     </View>
@@ -219,35 +322,63 @@ function ExAnim({ src }) {
   );
 }
 
-function DailyMin({ s, plan }) {
-  const [open, setOpen] = useState(false);
-  const [show, setShow] = useState(null);
+// Пункти щоденного мінімуму з відмітками: зарядка (m:<id>), кроки, заміри (measure:<n>).
+function dailyItems(plan) {
+  const d = plan.daily;
+  return [
+    ...d.morning.map((m, i) => ({ key: d.morningEx?.[i] ? `m:${d.morningEx[i]}` : `measure:${50 + i}`, text: m, ex: d.morningEx?.[i], tool: d.morningTools?.[i] })),
+    { key: "steps", text: `👣 Кроки ≥ ${d.stepsGoal}` },
+    ...d.measure.map((m, i) => ({ key: `measure:${i}`, text: `📋 ${m}` })),
+  ];
+}
+
+function DailyMin({ s, plan, onCheck, onTool }) {
+  const items = dailyItems(plan);
+  const checks = plan.checks || [];
   const d = plan.day || {};
-  const sum = `${d.morningDone ? "зарядка ✓" : "зарядка —"} · 👣 ${d.steps ?? "—"}/${plan.daily.stepsGoal}`;
+  const stepsOk = d.steps != null && d.steps >= plan.daily.stepsGoal;
+  const isDone = (it) => checks.includes(it.key) || (it.key === "steps" && stepsOk);
+  const doneN = items.filter(isDone).length;
+  const all = doneN === items.length;
+  const [open, setOpen] = useState(!all);
+  const [show, setShow] = useState(null);
+  useEffect(() => { if (all) setOpen(false); }, [all]);
+  const mN = items.filter((it) => it.key.startsWith("m:")).length;
+  const mDone = items.filter((it) => it.key.startsWith("m:") && isDone(it)).length;
+  const sum = `${all ? "✓ усе зроблено" : `${doneN}/${items.length} зроблено`} · зарядка ${mDone}/${mN} · 👣 ${d.steps ?? "—"}/${plan.daily.stepsGoal}`;
   return (
     <View style={s.card}>
       <Fold s={s} title="☀️ Щоденний мінімум" summary={sum} open={open} onToggle={() => setOpen(!open)} />
       {open && (
         <>
-          {plan.daily.morning.map((m, i) => {
-            const id = plan.daily.morningEx?.[i];
-            if (!id) return <Text key={m} style={s.t}>{i + 1}. {m}</Text>;
+          <Text style={s.dim}>{doneN}/{items.length} зроблено. Відміть усю зарядку — «Ранкова зарядка» в записі дня поставиться сама.</Text>
+          {items.map((it) => {
+            const on = isDone(it);
             return (
-              <TouchableOpacity key={m} onPress={() => setShow(show === id ? null : id)} style={{ minHeight: 36, justifyContent: "center" }}>
-                <Text style={s.t}>{i + 1}. {m} <Text style={s.blue}>{show === id ? "▴" : "▶ як робити"}</Text></Text>
-                {show === id && <ExAnim src={`/fitness/anim/${id}.gif`} />}
-              </TouchableOpacity>
+              <View key={it.key}>
+                <View style={{ flexDirection: "row", gap: 8, alignItems: "center", minHeight: 36 }}>
+                  <CheckBox s={s} on={on} label={`${it.text}: зроблено`} onPress={() => onCheck(it.key, !checks.includes(it.key))} />
+                  {it.ex ? (
+                    <TouchableOpacity style={{ flex: 1 }} onPress={() => setShow(show === it.ex ? null : it.ex)}>
+                      <Text style={[s.t, on && s.doneText]}>{it.text} <Text style={s.blue}>{show === it.ex ? "▴" : "▶ як робити"}</Text></Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <Text style={[s.t, { flex: 1 }, on && s.doneText]}>{it.text}{it.key === "steps" && d.steps != null ? ` · є ${d.steps}` : ""}</Text>
+                  )}
+                  {!!it.tool && <ToolBtn s={s} onPress={() => onTool(toolPreset(it.tool, it.text.split(" — ")[0].replace(/^Надворі: /, ""), { daily: true }))} />}
+                </View>
+                {it.ex && show === it.ex && <ExAnim src={`/fitness/anim/${it.ex}.gif`} />}
+              </View>
             );
           })}
-          <Text style={s.t}>👣 Кроки ≥ {plan.daily.stepsGoal}{d.steps != null ? ` · є ${d.steps}` : ""}</Text>
-          <Text style={s.t}>📋 {plan.daily.measure.join("; ")}</Text>
         </>
       )}
     </View>
   );
 }
 
-function Today({ s, onLog, onTimer, reloadKey }) {
+function Today({ s, onLog, onTool, onEdit, reloadKey }) {
+  const kb = useKeyboardScroll();
   const [date, setDate] = useState(kyivToday());
   const [plan, setPlan] = useState(null);
   const [err, setErr] = useState("");
@@ -258,12 +389,29 @@ function Today({ s, onLog, onTimer, reloadKey }) {
   }, [date]);
   useEffect(() => { setPlan(null); load(); }, [load, reloadKey]);
 
+  // Відмітка «зроблено»: одразу на екрані, потім на сервері (звідти — на сайт)
+  async function check(key, on) {
+    const prev = plan;
+    setPlan({ ...plan, checks: on ? [...(plan.checks || []), key] : (plan.checks || []).filter((k) => k !== key) });
+    if (on) Vibration.vibrate(20);
+    try {
+      const r = await api.fitSetCheck(date, key, on);
+      setPlan((p) => (p && p.date === date ? { ...p, checks: r.done, ...(r.day ? { day: r.day } : {}) } : p));
+    } catch (e) { setPlan(prev); Alert.alert("Не збереглось", e.message); }
+  }
+  function delDone(w) {
+    Alert.alert("Видалити запис?", `«${TYPE_LABELS[w.type] || w.type}» за ${fmtDate(w.date)}`, [
+      { text: "Скасувати", style: "cancel" },
+      { text: "Видалити", style: "destructive", onPress: async () => { try { await api.fitDeleteWorkout(w._id); load(); } catch (e) { Alert.alert("Помилка", e.message); } } },
+    ]);
+  }
+
   async function swap(keys, note) {
     try { setPlan(await api.fitSetOverride(date, keys, note)); } catch (e) { Alert.alert("Помилка", e.message); }
   }
 
   return (
-    <ScrollView contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={busy} onRefresh={load} />} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={busy} onRefresh={load} />} {...kb}>
       <View style={[s.row, { flexWrap: "nowrap" }]}>
         <TouchableOpacity style={s.ghost} onPress={() => setDate(shiftDate(date, -1))}><Text style={s.ghostText}>←</Text></TouchableOpacity>
         <Text style={[s.h, { flex: 1, textAlign: "center" }]}>{fmtDate(date)}</Text>
@@ -279,7 +427,8 @@ function Today({ s, onLog, onTimer, reloadKey }) {
           {warnings(plan.day).map((w) => <View key={w} style={s.warn}><Text style={s.warnText}>⛔ {w}</Text></View>)}
           {!plan.inPhase && !plan.overridden && <Text style={s.dim}>{date < plan.startsOn ? "Програма ще не почалась — сьогодні щоденний мінімум і заміри." : "На цю дату програми ще немає — попроси Claude в чаті скласти наступні тижні."}</Text>}
           {!!plan.note && <Text style={s.amber}>📌 {plan.note}{plan.overridden ? " (скориговано)" : ""}</Text>}
-          {plan.workouts.map((w, i) => <PlanCard key={i} s={s} w={w} onLog={(x) => onLog(x, date)} onTimer={onTimer} />)}
+          {plan.workouts.map((w, i) => <PlanCard key={i} s={s} w={w} onLog={(x) => onLog(x, date)} checks={plan.checks || []} onCheck={check}
+            onTool={(p) => onTool(p && { ...p, ctx: { ...p.ctx, date, ...(p.ctx?.workout ? { workout: w } : {}) } })} />)}
           {plan.workouts.some((w) => w.key === "legsB") && (
             <TouchableOpacity style={s.ghost} onPress={() => swap(plan.workouts.map((w) => (w.key === "legsB" ? "legsA" : w.key)), "мокро / холодно — Ноги А в кімнаті")}>
               <Text style={s.ghostText}>🌧 Мокро — замінити на Ноги А (кімната)</Text>
@@ -288,12 +437,12 @@ function Today({ s, onLog, onTimer, reloadKey }) {
           {plan.overridden && (
             <TouchableOpacity style={s.ghost} onPress={() => swap([], "")}><Text style={s.ghostText}>↩︎ Повернути як у програмі</Text></TouchableOpacity>
           )}
-          <DailyMin s={s} plan={plan} />
+          <DailyMin s={s} plan={plan} onCheck={check} onTool={(p) => onTool(p && { ...p, ctx: { ...p.ctx, date } })} />
           <DayForm s={s} date={date} day={plan.day} onSaved={(d) => setPlan({ ...plan, day: d })} />
           {plan.done.length > 0 && (
             <View style={s.card}>
               <Text style={s.h}>✅ Виконано</Text>
-              {plan.done.map((w) => <WorkoutLine key={w._id} s={s} w={w} />)}
+              {plan.done.map((w) => <WorkoutLine key={w._id} s={s} w={w} onDelete={delDone} onEdit={onEdit} />)}
             </View>
           )}
         </>
@@ -310,10 +459,14 @@ function WorkoutLine({ s, w, onDelete }) {
     <View style={{ borderTopWidth: 1, borderTopColor: "#374151", paddingTop: 6 }}>
       <View style={[s.row, { justifyContent: "space-between" }]}>
         <Text style={s.t}><Text style={{ color: "#fff", fontWeight: "700" }}>{fmtDate(w.date)} {TYPE_LABELS[w.type] || w.type}</Text>{w.durationMin ? ` · ${w.durationMin} хв` : ""}{w.hrAvg || w.hrMax ? ` · ♥ ${w.hrAvg ?? "—"}/${w.hrMax ?? "—"}` : ""}</Text>
-        {onDelete && <TouchableOpacity onPress={() => onDelete(w)}><Text style={{ color: "#f87171" }}>✕</Text></TouchableOpacity>}
+        <View style={[s.row, { flexWrap: "nowrap" }]}>
+          {onEdit && <TouchableOpacity onPress={() => onEdit(w)} hitSlop={8} style={s.toolBtn} accessibilityLabel="Редагувати запис"><Text style={{ color: "#93c5fd" }}>✎ змінити</Text></TouchableOpacity>}
+          {onDelete && <TouchableOpacity onPress={() => onDelete(w)} hitSlop={8} style={s.toolBtn} accessibilityLabel="Видалити запис"><Text style={{ color: "#f87171" }}>🗑 видалити</Text></TouchableOpacity>}
+        </View>
       </View>
       {!!testText && <Text style={s.amber}>Тест: {testText}</Text>}
       {w.exercises?.length > 0 && <Text style={s.dim}>{w.exercises.map((e) => `${e.name}${e.sets?.length ? " " + e.sets.join("-") : ""}${e.holdSec?.length ? " (" + e.holdSec.join("/") + " с)" : ""}`).join(" · ")}</Text>}
+      {(w.feeling != null || w.knee != null || w.back != null) && <Text style={s.dim}>{[w.feeling != null && `як пройшло ${w.feeling}/5`, w.knee != null && `коліно ${w.knee}/10`, w.back != null && `поперек ${w.back}/10`].filter(Boolean).join(" · ")}</Text>}
       {!!w.comment && <Text style={s.dim}>{w.comment}</Text>}
     </View>
   );
@@ -325,21 +478,53 @@ function LogForm({ s, preset, library, onSaved }) {
     knee: "", back: "", doms: "", feeling: "", comment: "",
     test: { pullups: "", pushups: "", plankSec: "", burpeesSec: "", burpeesHrAvg: "", burpeesHrMax: "", hrAfter1min: "" },
   });
+  const kb = useKeyboardScroll();
   const [f, setF] = useState(blank);
   const [formOpen, setFormOpen] = useState(!!preset);
   const [list, setList] = useState([]);
   const [saving, setSaving] = useState(false);
+  const busy = useRef(false);
   const loadList = () => api.fitWorkouts().then((l) => setList(l.slice(0, 15))).catch(() => {});
   useEffect(() => { loadList(); }, []);
+  // Запис наявного тренування → у форму (редагування, PUT)
+  function edit(w) {
+    const str = (v) => (v == null ? "" : String(v));
+    setF({
+      ...blank(), _id: w._id, date: w.date, type: w.type || "other", place: w.place || "", comment: w.comment || "",
+      exercises: (w.exercises || []).map((e) => ({ name: e.name, hint: "", sets: (e.sets || []).join("-"), holdSec: (e.holdSec || []).join("/"), weightKg: str(e.weightKg) })),
+      durationMin: str(w.durationMin), hrAvg: str(w.hrAvg), hrMax: str(w.hrMax), knee: w.knee ?? "", back: w.back ?? "", doms: w.doms ?? "", feeling: w.feeling ?? "",
+      test: { ...blank().test, ...Object.fromEntries(Object.entries(w.test || {}).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)])) },
+    });
+    setFormOpen(true);
+    kb.ref.current?.scrollTo({ y: 0, animated: true });
+  }
   useEffect(() => {
-    if (preset) { setF({ ...blank(), ...preset, exercises: preset.exercises.map((e) => ({ name: e.name, hint: e.hint || "", sets: "", holdSec: "", weightKg: "" })) }); setFormOpen(true); }
-  }, [preset]);
+    if (!preset) return;
+    if (preset.edit) { edit(preset.edit); return; }
+    setF({
+      ...blank(), ...preset, test: { ...blank().test, ...(preset.test || {}) },
+      exercises: preset.exercises.map((e) => ({ name: e.name, hint: e.hint || "", sets: e.sets || "", holdSec: e.holdSec || "", weightKg: "" })),
+    });
+    setFormOpen(true);
+  }, [preset]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isTest = f.type === "testUpper" || f.type === "testCardio";
   const setEx = (i, k, v) => setF({ ...f, exercises: f.exercises.map((x, j) => (j === i ? { ...x, [k]: v } : x)) });
 
   async function save() {
-    setSaving(true);
+    if (busy.current) return; // подвійний дотик не створює двох записів
+    busy.current = true; setSaving(true);
+    try {
+      // Попередження про дубль: такий самий тип тренування за цю дату вже є в журналі
+      if (!f._id && f.type !== "other") {
+        const same = (await api.fitWorkouts(f.date, f.date)).filter((x) => x.type === f.type);
+        if (same.length && !(await confirmAsync("Уже є такий запис",
+          `«${TYPE_LABELS[f.type] || f.type}» за ${fmtDate(f.date)} уже є в журналі${same.length > 1 ? ` (${same.length})` : ""}. Додати ще один?`, "Додати ще"))) return;
+      }
+      await doSave();
+    } catch (e) { Alert.alert("Помилка", e.message); } finally { busy.current = false; setSaving(false); }
+  }
+  async function doSave() {
     const body = {
       date: f.date, type: f.type, place: f.place, comment: f.comment,
       exercises: f.exercises.filter((e) => e.name.trim()).map((e) => ({ name: e.name.trim(), sets: parseList(e.sets), holdSec: parseList(e.holdSec), weightKg: numOrNull(e.weightKg) })),
@@ -347,21 +532,20 @@ function LogForm({ s, preset, library, onSaved }) {
     for (const k of ["durationMin", "hrAvg", "hrMax", "knee", "back", "doms", "feeling"]) body[k] = numOrNull(f[k]);
     const tv = Object.entries(f.test).filter(([, v]) => v !== "");
     if (tv.length) body.test = Object.fromEntries(tv.map(([k, v]) => [k, k === "burpeesSec" && String(v).includes(":") ? String(v).split(":").reduce((a, b) => a * 60 + Number(b), 0) : numOrNull(v)]));
-    try {
-      await api.fitCreateWorkout(body);
-      setF(blank()); setFormOpen(false); loadList(); onSaved();
-      Alert.alert("✅ Записано", "Тренування збережено в журналі.");
-    } catch (e) { Alert.alert("Помилка", e.message); } finally { setSaving(false); }
+    if (f._id) await api.fitUpdateWorkout(f._id, body); else await api.fitCreateWorkout(body);
+    const wasEdit = !!f._id;
+    setF(blank()); setFormOpen(false); loadList(); onSaved();
+    Alert.alert("✅ Записано", wasEdit ? "Запис у журналі оновлено." : "Тренування збережено в журналі.");
   }
   function del(w) {
-    Alert.alert("Видалити?", `${fmtDate(w.date)} ${TYPE_LABELS[w.type] || w.type}`, [
+    Alert.alert("Видалити запис?", `«${TYPE_LABELS[w.type] || w.type}» за ${fmtDate(w.date)}`, [
       { text: "Скасувати", style: "cancel" },
       { text: "Видалити", style: "destructive", onPress: async () => { try { await api.fitDeleteWorkout(w._id); loadList(); onSaved(); } catch (e) { Alert.alert("Помилка", e.message); } } },
     ]);
   }
 
   return (
-    <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={s.body} {...kb}>
       {!formOpen && (
         <>
           <TouchableOpacity style={[s.btn, { paddingVertical: 14 }]} onPress={() => setFormOpen(true)}><Text style={s.btnText}>+ Записати тренування</Text></TouchableOpacity>
@@ -371,11 +555,11 @@ function LogForm({ s, preset, library, onSaved }) {
       {formOpen && (<>
       <View style={s.card}>
         <View style={[s.row, { justifyContent: "space-between" }]}>
-          <Text style={s.h}>Тренування</Text>
+          <Text style={s.h}>{f._id ? "Редагувати запис" : "Тренування"}</Text>
           <TouchableOpacity onPress={() => { setFormOpen(false); setF(blank()); }}><Text style={s.dim}>✕ скасувати</Text></TouchableOpacity>
         </View>
         <View style={s.row}>
-          <View style={{ width: "45%" }}><Text style={s.label} numberOfLines={1}>Дата</Text><TextInput style={s.input} value={f.date} onChangeText={(v) => setF({ ...f, date: v })} /></View>
+          <View style={{ width: "45%" }}><Text style={s.label} numberOfLines={1}>Дата</Text><TextInput onFocus={onInputFocus} style={s.input} value={f.date} onChangeText={(v) => setF({ ...f, date: v })} /></View>
           <Num s={s} label="Тривалість, хв" value={f.durationMin} onChange={(v) => setF({ ...f, durationMin: v })} width="45%" />
         </View>
         <View style={s.row}>
@@ -407,14 +591,14 @@ function LogForm({ s, preset, library, onSaved }) {
         {f.exercises.map((e, i) => (
           <View key={i} style={{ gap: 4, borderTopWidth: 1, borderTopColor: "#374151", paddingTop: 6 }}>
             <View style={s.row}>
-              <TextInput style={[s.input, { flex: 1 }]} value={e.name} onChangeText={(v) => setEx(i, "name", v)} placeholder="Вправа" placeholderTextColor="#6b7280" />
+              <TextInput onFocus={onInputFocus} style={[s.input, { flex: 1 }]} value={e.name} onChangeText={(v) => setEx(i, "name", v)} placeholder="Вправа" placeholderTextColor="#6b7280" />
               <TouchableOpacity onPress={() => setF({ ...f, exercises: f.exercises.filter((_, j) => j !== i) })}><Text style={{ color: "#f87171", fontSize: 18 }}>✕</Text></TouchableOpacity>
             </View>
             {!!e.hint && <Text style={s.dim}>план: {e.hint}</Text>}
             <View style={s.row}>
-              <TextInput style={[s.input, { flex: 2 }]} value={e.sets} onChangeText={(v) => setEx(i, "sets", v)} placeholder="повтори" placeholderTextColor="#6b7280" keyboardType="numbers-and-punctuation" />
-              <TextInput style={[s.input, { flex: 1 }]} value={e.holdSec} onChangeText={(v) => setEx(i, "holdSec", v)} placeholder="утрим. с" placeholderTextColor="#6b7280" keyboardType="numbers-and-punctuation" />
-              <TextInput style={[s.input, { flex: 1 }]} value={String(e.weightKg ?? "")} onChangeText={(v) => setEx(i, "weightKg", v)} placeholder="кг" placeholderTextColor="#6b7280" keyboardType="decimal-pad" />
+              <TextInput onFocus={onInputFocus} style={[s.input, { flex: 2 }]} value={e.sets} onChangeText={(v) => setEx(i, "sets", v)} placeholder="повтори" placeholderTextColor="#6b7280" keyboardType="numbers-and-punctuation" />
+              <TextInput onFocus={onInputFocus} style={[s.input, { flex: 1 }]} value={e.holdSec} onChangeText={(v) => setEx(i, "holdSec", v)} placeholder="утрим. с" placeholderTextColor="#6b7280" keyboardType="numbers-and-punctuation" />
+              <TextInput onFocus={onInputFocus} style={[s.input, { flex: 1 }]} value={String(e.weightKg ?? "")} onChangeText={(v) => setEx(i, "weightKg", v)} placeholder="кг" placeholderTextColor="#6b7280" keyboardType="decimal-pad" />
             </View>
           </View>
         ))}
@@ -433,12 +617,16 @@ function LogForm({ s, preset, library, onSaved }) {
       <View style={s.card}>
         <Text style={s.h}>Пульс і відчуття</Text>
         <View style={s.grid}>
-          {[["hrAvg", "Пульс сер."], ["hrMax", "Пульс макс"], ["feeling", "Відчуття 1–5"], ["knee", "Коліно 0–10"], ["back", "Поперек 0–10"], ["doms", "Крепатура 0–10"]].map(([k, l]) => (
+          {[["hrAvg", "Пульс сер."], ["hrMax", "Пульс макс"]].map(([k, l]) => (
             <Num key={k} s={s} label={l} value={f[k]} onChange={(v) => setF({ ...f, [k]: v })} />
           ))}
         </View>
+        <Scale s={s} label="Як пройшло тренування" scale="feeling" value={f.feeling} onChange={(v) => setF({ ...f, feeling: v })} />
+        <Scale s={s} label="🦵 Біль у коліні під час / після" scale="pain" value={f.knee} onChange={(v) => setF({ ...f, knee: v })} />
+        <Scale s={s} label="🧍 Біль у попереку" scale="pain" value={f.back} onChange={(v) => setF({ ...f, back: v })} />
+        <Scale s={s} label="Крепатура зранку (після попереднього тренування)" scale="doms" value={f.doms} onChange={(v) => setF({ ...f, doms: v })} />
         <Text style={s.label}>Коментар (що було важко / легко)</Text>
-        <TextInput style={[s.input, { minHeight: 60 }]} value={f.comment} onChangeText={(v) => setF({ ...f, comment: v })} multiline />
+        <TextInput onFocus={onInputFocus} style={[s.input, { minHeight: 60 }]} value={f.comment} onChangeText={(v) => setF({ ...f, comment: v })} multiline />
         <TouchableOpacity style={s.btn} onPress={save} disabled={saving}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={s.btnText}>Зберегти</Text>}</TouchableOpacity>
       </View>
       </>)}
@@ -446,7 +634,7 @@ function LogForm({ s, preset, library, onSaved }) {
       <View style={s.card}>
         <Text style={s.h}>📒 Журнал</Text>
         {list.length === 0 && <Text style={s.dim}>Ще немає записів.</Text>}
-        {list.map((w) => <WorkoutLine key={w._id} s={s} w={w} onDelete={del} />)}
+        {list.map((w) => <WorkoutLine key={w._id} s={s} w={w} onDelete={del} onEdit={edit} />)}
       </View>
     </ScrollView>
   );
@@ -510,9 +698,11 @@ function Progress({ s, reloadKey }) {
 }
 
 // ── Таймер ───────────────────────────────────────────────────────────────────
+// Фази: { label, sec } — зворотний відлік; sec = null — чекаємо «Готово» (підхід, сходинка драбини).
+// hold: true — утримання (у результат іде тривалість), rep: true — підхід із лічильником повторів, n — сходинка драбини.
 function buildPhases(mode, o) {
   const ph = [];
-  const push = (label, sec, work) => ph.push({ label, sec, work: !!work });
+  const push = (label, sec, work, extra) => ph.push({ label, sec, work: !!work, ...extra });
   if (mode === "intervals") {
     for (let r = 1; r <= o.rounds; r++) {
       for (let e = 1; e <= o.perRound; e++) { push(`Раунд ${r}/${o.rounds} · вправа ${e}/${o.perRound}`, o.work, true); if (e < o.perRound) push("Відпочинок", o.rest); }
@@ -527,13 +717,22 @@ function buildPhases(mode, o) {
     for (let i = o.from; i <= o.top; i++) steps.push(i);
     if (o.down) for (let i = o.top - 1; i >= o.from; i--) steps.push(i);
     for (let l = 1; l <= o.ladders; l++) {
-      steps.forEach((n, i) => { push(`Драбина ${l}/${o.ladders}: ${n} повт.`, null, true); if (i < steps.length - 1) push("Відпочинок", o.rest); });
+      steps.forEach((n, i) => { push(`Драбина ${l}/${o.ladders}: ${n} повт.`, null, true, { n }); if (i < steps.length - 1) push("Відпочинок", o.rest); });
       if (l < o.ladders) push("Відпочинок між драбинами", o.between);
     }
   } else if (mode === "hold") {
-    for (let i = 1; i <= o.sets; i++) { push(`Утримання ${i}/${o.sets}`, o.hold, true); if (i < o.sets) push("Відпочинок", o.rest); }
+    // sides = 1 — на кожен бік / ногу: бік 1 → 5 с на зміну → бік 2
+    for (let i = 1; i <= o.sets; i++) {
+      if (o.sides) {
+        push(`Утримання ${i}/${o.sets} · бік 1`, o.hold, true, { hold: true });
+        push("Зміна боку", 5);
+        push(`Утримання ${i}/${o.sets} · бік 2`, o.hold, true, { hold: true });
+      } else push(`Утримання ${i}/${o.sets}`, o.hold, true, { hold: true });
+      if (i < o.sets) push("Відпочинок", o.rest);
+    }
   } else if (mode === "sets") {
-    for (let i = 1; i <= o.sets; i++) { push(`Підхід ${i}/${o.sets}`, null, true); if (i < o.sets) push("Відпочинок", o.rest); }
+    const goal = o.reps ? ` · ціль ${o.reps}${o.sides ? " на кожен бік" : ""}` : "";
+    for (let i = 1; i <= o.sets; i++) { push(`Підхід ${i}/${o.sets}${goal}`, null, true, { rep: true }); if (i < o.sets) push("Відпочинок", o.rest); }
   } else if (mode === "box") {
     for (let r = 1; r <= o.rounds; r++) { push(`Бокс з тінню ${r}/${o.rounds}`, o.work, true); if (r < o.rounds) push("Відпочинок", o.rest); }
   }
@@ -541,38 +740,135 @@ function buildPhases(mode, o) {
 }
 const MODES = {
   intervals: { label: "Кола 40/20", fields: { work: 40, rest: 20, perRound: 5, rounds: 3, roundRest: 90 } },
+  sets: { label: "Підходи", fields: { sets: 5, rest: 150, reps: 0, sides: 0 } },
+  hold: { label: "Утримання", fields: { hold: 45, sets: 3, rest: 60, sides: 0 } },
+  stopwatch: { label: "Секундомір", fields: {} },
   ladder: { label: "Драбина", fields: { from: 1, top: 3, down: 0, ladders: 3, rest: 40, between: 120 } },
-  sets: { label: "Підходи", fields: { sets: 5, rest: 150 } },
-  hold: { label: "Ізометрія", fields: { hold: 45, sets: 3, rest: 60 } },
   box: { label: "Бокс", fields: { work: 120, rest: 60, rounds: 3 } },
   tabata: { label: "Табата", fields: {} },
   emom: { label: "EMOM", fields: { minutes: 10, reps: 5 } },
 };
 const FL = { work: "Робота, с", rest: "Відпочинок, с", perRound: "Вправ у раунді", rounds: "Раундів", roundRest: "Між раундами, с",
-  from: "Від", top: "До (N)", down: "Назад 0/1", ladders: "Драбин", between: "Між драбинами, с", sets: "Підходів", hold: "Утримання, с", minutes: "Хвилин", reps: "Повторів" };
+  from: "Від", top: "До (N)", down: "Назад 0/1", ladders: "Драбин", between: "Між драбинами, с", sets: "Підходів", hold: "Утримання, с",
+  minutes: "Хвилин", reps: "Повторів (ціль)", sides: "На кожен бік 0/1" };
 
-function Timer({ s, preset }) {
-  const [mode, setMode] = useState("intervals");
-  const [opts, setOpts] = useState(MODES.intervals.fields);
+// Інструмент заміру вправи (з сервера: item.tool) → пресет таймера
+function toolPreset(tool, name, ctx) {
+  if (!tool) return null;
+  const base = { name, ctx };
+  if (tool.kind === "stopwatch") return { ...base, mode: "stopwatch", opts: {} };
+  if (tool.kind === "hold") return { ...base, mode: "hold", opts: { hold: tool.sec, sets: tool.sets, rest: tool.rest, sides: tool.sides ? 1 : 0 } };
+  if (tool.kind === "ladder") return { ...base, mode: "ladder", opts: { ladders: tool.ladders, rest: tool.rest, between: tool.between } };
+  return { ...base, mode: "sets", opts: { sets: tool.sets, rest: tool.rest, reps: tool.reps || 0, sides: tool.sides ? 1 : 0 } };
+}
+
+// Екран не гасне, поки йде таймер. Модуль ExpoKeepAwake є в складі expo; якщо в зібраному
+// застосунку його немає — просто без цього (не падаємо).
+const KeepAwakeNative = (() => { try { return requireOptionalNativeModule("ExpoKeepAwake"); } catch { return null; } })();
+const KA_TAG = "fitness-timer";
+function keepAwake(on) {
+  try { Promise.resolve(on ? KeepAwakeNative?.activate?.(KA_TAG) : KeepAwakeNative?.deactivate?.(KA_TAG)).catch(() => {}); } catch { /* */ }
+}
+const fmtSec = (x) => `${Math.floor(x / 60)}:${String(Math.floor(x) % 60).padStart(2, "0")}`;
+const fmtMs = (ms) => { const t = Math.floor(ms / 100); const sec = Math.floor(t / 10); return `${fmtSec(sec)}.${t % 10}`; };
+
+// Підсумок заміру + «Записати в журнал»
+function ResultCard({ s, res, canRecord, onRecord, onClose }) {
+  const parts = [res.sets?.length && `повтори: ${res.sets.join("-")}`, res.holdSec?.length && `утримання: ${res.holdSec.join("/")} с`,
+    res.totalSec != null && `час: ${fmtSec(res.totalSec)}`].filter(Boolean);
+  return (
+    <View style={s.card}>
+      <Text style={s.h}>✅ {res.name || "Готово"}</Text>
+      <Text style={s.t}>{parts.length ? parts.join(" · ") : "Без результатів (нічого не відмічено)"}</Text>
+      <View style={s.row}>
+        {canRecord && parts.length > 0 && <TouchableOpacity style={s.btn} onPress={() => onRecord(res)}><Text style={s.btnText}>✍️ Записати в журнал</Text></TouchableOpacity>}
+        <TouchableOpacity style={s.ghost} onPress={onClose}><Text style={s.ghostText}>Закрити</Text></TouchableOpacity>
+      </View>
+      {canRecord && <Text style={s.dim}>Результат підставиться у форму запису (тренування з плану — разом з іншими виміряними вправами).</Text>}
+    </View>
+  );
+}
+
+function Stopwatch({ s, name, canRecord, onRecord }) {
+  const [run, setRun] = useState(false);
+  const [acc, setAcc] = useState(0);
+  const [since, setSince] = useState(0);
+  const [now, setNow] = useState(Date.now());
+  const [laps, setLaps] = useState([]);
+  const [res, setRes] = useState(null);
+  useEffect(() => { if (!run) return; const t = setInterval(() => setNow(Date.now()), 100); return () => clearInterval(t); }, [run]);
+  useEffect(() => { keepAwake(run); }, [run]);
+  useEffect(() => () => keepAwake(false), []);
+  const ms = acc + (run ? now - since : 0);
+  function toggle() {
+    if (run) { setAcc(ms); setRun(false); }
+    else { setSince(Date.now()); setNow(Date.now()); setRun(true); Vibration.vibrate(80); }
+  }
+  if (res) return <ResultCard s={s} res={res} canRecord={canRecord} onRecord={onRecord} onClose={() => { setRes(null); setAcc(0); setLaps([]); }} />;
+  return (
+    <View style={[s.card, { alignItems: "stretch" }]}>
+      <Text style={s.big}>{fmtMs(ms)}</Text>
+      <View style={[s.row, { justifyContent: "center" }]}>
+        <TouchableOpacity style={[s.btn, { paddingHorizontal: 24, paddingVertical: 16 }]} onPress={toggle}><Text style={[s.btnText, { fontSize: 18 }]}>{run ? "⏸ Пауза" : ms ? "▶ Далі" : "▶ Старт"}</Text></TouchableOpacity>
+        <TouchableOpacity style={[s.ghost, { paddingVertical: 16 }]} disabled={!ms} onPress={() => setLaps([...laps, ms])}><Text style={s.ghostText}>🏁 Коло</Text></TouchableOpacity>
+        {!run && ms > 0 && <TouchableOpacity style={[s.ghost, { paddingVertical: 16 }]} onPress={() => { setAcc(0); setLaps([]); }}><Text style={s.ghostText}>↺</Text></TouchableOpacity>}
+      </View>
+      {laps.map((l, i) => <Text key={i} style={s.t}>Коло {i + 1}: {fmtMs(l - (laps[i - 1] || 0))}  <Text style={s.dim}>({fmtMs(l)})</Text></Text>)}
+      {!run && ms > 0 && (
+        <TouchableOpacity style={s.ghost} onPress={() => setRes({ name, totalSec: Math.round(ms / 1000), holdSec: [Math.round(ms / 1000)], sets: [] })}>
+          <Text style={s.ghostText}>✓ Завершити й показати результат</Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+}
+
+function Timer({ s, preset, onRecord }) {
+  const kb = useKeyboardScroll();
+  const [mode, setMode] = useState(preset?.mode || "intervals");
+  const [opts, setOpts] = useState(() => ({ ...MODES[preset?.mode || "intervals"].fields, ...(preset?.opts || {}) }));
   const [phases, setPhases] = useState(null);
   const [idx, setIdx] = useState(0);
   const [left, setLeft] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [reps, setReps] = useState(0);
+  const [res, setRes] = useState(null);
   const endAt = useRef(0);
   const lastLeft = useRef(0);
+  const out = useRef({ sets: [], holdSec: [] });
 
-  useEffect(() => { if (preset) { setMode("intervals"); setOpts({ ...MODES.intervals.fields, ...preset }); } }, [preset]);
+  useEffect(() => {
+    if (preset) { setMode(preset.mode); setOpts({ ...MODES[preset.mode].fields, ...preset.opts }); setPhases(null); setRes(null); }
+  }, [preset]);
+  useEffect(() => { keepAwake(!!phases); }, [phases]);
+  useEffect(() => () => keepAwake(false), []);
   const cur = phases?.[idx];
+  const name = preset?.name || "";
+  const canRecord = !!name && !preset?.ctx?.daily && !!onRecord;
 
+  // Результат фази, з якої йдемо: утримання — скільки простояв, підхід — скільки повторів
+  function record(ph, repsNow) {
+    if (!ph?.work) return;
+    if (ph.hold && ph.sec != null) { const t = ph.sec - lastLeft.current; if (t > 0) out.current.holdSec.push(t); }
+    else if (ph.rep) { const n = repsNow || opts.reps || 0; if (n > 0) out.current.sets.push(n); }
+    else if (ph.n) out.current.sets.push(ph.n);
+  }
+  function finish() {
+    Vibration.vibrate([0, 600, 200, 600]);
+    setPhases(null);
+    const r = { name, sets: out.current.sets, holdSec: out.current.holdSec };
+    if (r.sets.length || r.holdSec.length || name) setRes(r);
+  }
   function startPhase(i, list) {
-    if (i >= list.length) { Vibration.vibrate([0, 600, 200, 600]); setPhases(null); return; }
-    setIdx(i);
+    if (i >= list.length) { finish(); return; }
+    setIdx(i); setReps(0);
     const sec = list[i].sec;
     endAt.current = sec != null ? Date.now() + sec * 1000 : 0;
     setLeft(sec ?? 0);
     lastLeft.current = sec ?? 0;
     Vibration.vibrate(list[i].work ? [0, 400] : [0, 150, 100, 150]);
   }
+  function advance() { record(cur, reps); startPhase(idx + 1, phases); }
   // Відлік за годинником (не за кількістю тиків), тож не відстає, якщо JS пригальмував.
   useEffect(() => {
     if (!cur || paused || cur.sec == null) return;
@@ -583,10 +879,10 @@ function Timer({ s, preset }) {
         lastLeft.current = l;
         setLeft(l);
       }
-      if (l <= 0) { clearInterval(t); startPhase(idx + 1, phases); }
+      if (l <= 0) { clearInterval(t); record(cur, 0); startPhase(idx + 1, phases); }
     }, 250);
     return () => clearInterval(t);
-  }, [cur, paused, idx, phases]);
+  }, [cur, paused, idx, phases]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function togglePause() {
     if (paused) endAt.current = Date.now() + left * 1000;
@@ -595,46 +891,67 @@ function Timer({ s, preset }) {
   function start() {
     const list = buildPhases(mode, opts);
     if (!list.length) return;
-    setPaused(false); setPhases(list); startPhase(0, list);
+    out.current = { sets: [], holdSec: [] };
+    setRes(null); setPaused(false); setPhases(list); startPhase(0, list);
   }
+  function stop() { record(cur, reps); finish(); }
 
   if (phases && cur) {
     return (
       <View style={[s.body, { flex: 1, justifyContent: "center", backgroundColor: cur.work ? "#14532d" : "#1e3a8a" }]}>
+        {!!name && <Text style={[s.dim, { textAlign: "center", color: "#e5e7eb" }]}>{name}</Text>}
         <Text style={[s.h, { textAlign: "center" }]}>{cur.label}</Text>
-        {cur.sec != null
-          ? <Text style={s.big}>{Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}</Text>
-          : <TouchableOpacity style={[s.btn, { paddingVertical: 36, backgroundColor: "#16a34a" }]} onPress={() => startPhase(idx + 1, phases)}><Text style={[s.btnText, { fontSize: 28 }]}>Готово ✓</Text></TouchableOpacity>}
+        {cur.sec != null && <Text style={s.big}>{fmtSec(left)}</Text>}
+        {cur.sec == null && cur.rep && (
+          <>
+            <TouchableOpacity style={[s.btn, { paddingVertical: 34, backgroundColor: "#15803d" }]} onPress={() => { setReps(reps + 1); Vibration.vibrate(30); }} accessibilityLabel="Плюс один повтор">
+              <Text style={[s.btnText, { fontSize: 44 }]}>{reps}</Text>
+              <Text style={s.btnText}>дотик = +1 повтор</Text>
+            </TouchableOpacity>
+            <View style={[s.row, { justifyContent: "center" }]}>
+              <TouchableOpacity style={s.ghost} onPress={() => setReps(Math.max(0, reps - 1))}><Text style={s.ghostText}>−1</Text></TouchableOpacity>
+              <TouchableOpacity style={[s.btn, { backgroundColor: "#16a34a" }]} onPress={advance}><Text style={s.btnText}>Підхід готово ✓</Text></TouchableOpacity>
+            </View>
+            {!reps && !!opts.reps && <Text style={[s.dim, { textAlign: "center", color: "#e5e7eb" }]}>Не рахував — запишеться ціль {opts.reps}</Text>}
+          </>
+        )}
+        {cur.sec == null && !cur.rep && <TouchableOpacity style={[s.btn, { paddingVertical: 36, backgroundColor: "#16a34a" }]} onPress={advance}><Text style={[s.btnText, { fontSize: 28 }]}>Готово ✓</Text></TouchableOpacity>}
         <Text style={[s.t, { textAlign: "center" }]}>Далі: {phases[idx + 1]?.label || "кінець"}</Text>
         <View style={[s.row, { justifyContent: "center" }]}>
           {cur.sec != null && <TouchableOpacity style={s.ghost} onPress={togglePause}><Text style={s.ghostText}>{paused ? "▶ Далі" : "⏸ Пауза"}</Text></TouchableOpacity>}
-          <TouchableOpacity style={s.ghost} onPress={() => startPhase(idx + 1, phases)}><Text style={s.ghostText}>⏭</Text></TouchableOpacity>
-          <TouchableOpacity style={[s.ghost, { backgroundColor: "#b91c1c" }]} onPress={() => setPhases(null)}><Text style={s.ghostText}>⏹ Стоп</Text></TouchableOpacity>
+          <TouchableOpacity style={s.ghost} onPress={advance}><Text style={s.ghostText}>⏭</Text></TouchableOpacity>
+          <TouchableOpacity style={[s.ghost, { backgroundColor: "#b91c1c" }]} onPress={stop}><Text style={s.ghostText}>⏹ Стоп</Text></TouchableOpacity>
         </View>
-        <Text style={[s.dim, { textAlign: "center" }]}>{idx + 1} / {phases.length}</Text>
+        <Text style={[s.dim, { textAlign: "center" }]}>{idx + 1} / {phases.length} · екран не гасне</Text>
       </View>
     );
   }
   return (
-    <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={s.body} {...kb}>
+      {!!name && <Text style={s.h}>⏱ {name}</Text>}
+      {res && <ResultCard s={s} res={res} canRecord={canRecord} onRecord={onRecord} onClose={() => setRes(null)} />}
       <View style={s.row}>
         {Object.entries(MODES).map(([k, m]) => (
-          <TouchableOpacity key={k} style={[s.chip, mode === k && s.chipOn]} onPress={() => { setMode(k); setOpts(m.fields); }}><Text style={s.chipText}>{m.label}</Text></TouchableOpacity>
+          <TouchableOpacity key={k} style={[s.chip, mode === k && s.chipOn]} onPress={() => { setMode(k); setOpts(m.fields); setRes(null); }}><Text style={s.chipText}>{m.label}</Text></TouchableOpacity>
         ))}
       </View>
-      <View style={s.grid}>
-        {Object.keys(MODES[mode].fields).map((k) => (
-          <Num key={k} s={s} label={FL[k]} value={opts[k]} onChange={(v) => setOpts({ ...opts, [k]: Number(v) || 0 })} />
-        ))}
-      </View>
-      <TouchableOpacity style={[s.btn, { paddingVertical: 16 }]} onPress={start}><Text style={[s.btnText, { fontSize: 20 }]}>▶ Старт</Text></TouchableOpacity>
-      <Text style={s.dim}>Вібрація на початку кожної фази й за 3 с до кінця. Не гаси екран під час таймера.</Text>
+      {mode === "stopwatch" ? <Stopwatch key={name} s={s} name={name} canRecord={canRecord} onRecord={onRecord} /> : (
+        <>
+          <View style={s.grid}>
+            {Object.keys(MODES[mode].fields).map((k) => (
+              <Num key={k} s={s} label={FL[k]} value={opts[k]} onChange={(v) => setOpts({ ...opts, [k]: Number(v) || 0 })} />
+            ))}
+          </View>
+          <TouchableOpacity style={[s.btn, { paddingVertical: 16 }]} onPress={start}><Text style={[s.btnText, { fontSize: 20 }]}>▶ Старт</Text></TouchableOpacity>
+          <Text style={s.dim}>Вібрація на початку кожної фази й за 3 с до кінця; екран не гасне, поки йде таймер. «Підходи» — лічильник повторів дотиком і відпочинок між підходами.</Text>
+        </>
+      )}
     </ScrollView>
   );
 }
 
 // ── Вправи й інформація ──────────────────────────────────────────────────────
-function Library({ s, library }) {
+function Library({ s, library, onTool }) {
   const [tags, setTags] = useState([]);
   const [show, setShow] = useState(null);
   if (!library) return <ActivityIndicator color="#3b82f6" style={{ marginTop: 20 }} />;
@@ -648,9 +965,12 @@ function Library({ s, library }) {
       </View>
       {list.map((e) => (
         <View key={e.id} style={s.card}>
-          <TouchableOpacity onPress={() => setShow(show === e.id ? null : e.id)} style={{ minHeight: 36, justifyContent: "center" }}>
-            <Text style={[s.t, { color: "#fff", fontWeight: "700" }]}>{e.name} <Text style={s.blue}>{show === e.id ? "▴" : "▶"}</Text></Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <TouchableOpacity onPress={() => setShow(show === e.id ? null : e.id)} style={{ minHeight: 36, justifyContent: "center", flex: 1 }}>
+              <Text style={[s.t, { color: "#fff", fontWeight: "700" }]}>{e.name} <Text style={s.blue}>{show === e.id ? "▴" : "▶"}</Text></Text>
+            </TouchableOpacity>
+            {!!e.tool && <ToolBtn s={s} onPress={() => onTool(toolPreset(e.tool, e.name, {}))} />}
+          </View>
           {show === e.id && <ExAnim src={e.anim} />}
           <Text style={s.dim}>{e.how}</Text>
           <Text style={s.dim}>{e.tags.map((t) => TAGS[t]).join(" · ")}{e.equip.length ? " · 🧰 " + e.equip.join(", ") : ""}</Text>
@@ -677,6 +997,7 @@ function Library({ s, library }) {
 // ── Нагадування ──────────────────────────────────────────────────────────────
 const WD = ["", "Нд", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
 function Reminders({ s }) {
+  const kb = useKeyboardScroll();
   const [st, setSt] = useState(null);
   const [msg, setMsg] = useState(null);
   useEffect(() => { loadReminders().then(setSt); }, []);
@@ -689,7 +1010,7 @@ function Reminders({ s }) {
     } catch (e) { setMsg({ ok: false, text: e.message }); }
   }
   return (
-    <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={s.body} {...kb}>
       <View style={[s.card, s.row, { justifyContent: "space-between" }]}>
         <Text style={s.h}>Нагадування</Text>
         <Switch value={st.enabled} onValueChange={(v) => { const n = { ...st, enabled: v }; setSt(n); apply(n); }} trackColor={{ false: "#4b5563", true: "#1d4ed8" }} thumbColor="#fff" />
@@ -703,7 +1024,7 @@ function Reminders({ s }) {
           </View>
           <Text style={s.dim}>{r.body}</Text>
           <View style={s.row}>
-            <TextInput style={[s.input, { width: 80 }]} value={`${String(r.hour).padStart(2, "0")}:${String(r.minute).padStart(2, "0")}`}
+            <TextInput onFocus={onInputFocus} style={[s.input, { width: 80 }]} value={`${String(r.hour).padStart(2, "0")}:${String(r.minute).padStart(2, "0")}`}
               onChangeText={(v) => { const m = /^(\d{1,2}):(\d{2})$/.exec(v.trim()); if (m && +m[1] < 24 && +m[2] < 60) setItem(i, { hour: +m[1], minute: +m[2] }); }}
               keyboardType="numbers-and-punctuation" />
             <Text style={s.dim}>{r.weekdays?.length ? r.weekdays.map((d) => WD[d]).join(", ") : "щодня"}</Text>
@@ -725,6 +1046,8 @@ export default function FitnessScreen() {
   const [logPreset, setLogPreset] = useState(null);
   const [timerPreset, setTimerPreset] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
+  // Виміряне таймером за сесію: назва вправи → { sets, holdSec, totalSec } (для «Записати в журнал»)
+  const [measured, setMeasured] = useState({});
 
   useFocusEffect(useCallback(() => {
     if (!library) api.fitLibrary().then(setLibrary).catch(() => {});
@@ -747,16 +1070,41 @@ export default function FitnessScreen() {
     );
   }
 
-  function logFromPlan(w, date) {
+  function logFromPlan(w, date, m = measured) {
     const place = /подвір/.test(w.place) ? "подвір'я" : /кімнат/.test(w.place) ? "кімната" : "";
-    setLogPreset({ date, type: w.key, place, exercises: w.items.filter((i) => i.ex !== "walk_z2").map((i) => ({ name: i.name, hint: i.dose })) });
+    const exercises = w.items.filter((i) => i.ex !== "walk_z2").map((i) => {
+      const r = m[i.name];
+      return { name: i.name, hint: i.dose, sets: r?.sets?.length ? r.sets.join("-") : "", holdSec: r?.holdSec?.length ? r.holdSec.join("/") : "" };
+    });
+    // Тести: виміряне таймером одразу в результати тесту
+    const byEx = (id) => { const it = w.items.find((i) => i.ex === id); return it ? m[it.name] : null; };
+    const test = {};
+    if (w.test === "upper") {
+      const pu = byEx("pullup"), ps = byEx("pushup"), pl = byEx("plank");
+      if (pu?.sets?.length) test.pullups = Math.max(...pu.sets);
+      if (ps?.sets?.length) test.pushups = Math.max(...ps.sets);
+      if (pl) test.plankSec = pl.totalSec ?? (pl.holdSec?.length ? Math.max(...pl.holdSec) : undefined);
+    }
+    if (w.test === "cardio") { const b = byEx("burpee_step"); if (b?.totalSec) test.burpeesSec = b.totalSec; }
+    for (const k of Object.keys(test)) if (test[k] == null) delete test[k];
+    setLogPreset({ date, type: w.key, place, exercises, test });
+    setSection("log");
+  }
+  function openTool(p) { if (!p) return; setTimerPreset({ ...p }); setSection("timer"); }
+  // «Записати в журнал» з таймера: вправа плану → форма тренування з усіма виміряними вправами
+  function recordMeasured(res) {
+    const m = { ...measured, [res.name]: res };
+    setMeasured(m);
+    const ctx = timerPreset?.ctx || {};
+    if (ctx.workout) { logFromPlan(ctx.workout, ctx.date || kyivToday(), m); return; }
+    setLogPreset({ date: ctx.date || kyivToday(), type: "other", exercises: [{ name: res.name, sets: res.sets?.join("-") || "", holdSec: res.holdSec?.join("/") || "" }] });
     setSection("log");
   }
 
   const seg = SECTIONS.some(([k]) => k === section) ? section : "more";
 
   return (
-    <View style={s.container}>
+    <KeyboardAvoidingView style={s.container} behavior="padding">
       <View style={s.segRow}>
         {SECTIONS.map(([k, l]) => {
           const on = k === seg;
@@ -768,12 +1116,12 @@ export default function FitnessScreen() {
         })}
       </View>
       {section === "more" && MoreMenu()}
-      {section === "today" && <Today s={s} reloadKey={reloadKey} onLog={logFromPlan} onTimer={(t) => { setTimerPreset({ ...t }); setSection("timer"); }} />}
-      {section === "log" && <LogForm s={s} preset={logPreset} library={library} onSaved={() => { setLogPreset(null); setReloadKey((k) => k + 1); }} />}
+      {section === "today" && <Today s={s} reloadKey={reloadKey} onLog={(w, d) => logFromPlan(w, d)} onTool={openTool} onEdit={(w) => { setLogPreset({ edit: w }); setSection("log"); }} />}
+      {section === "log" && <LogForm s={s} preset={logPreset} library={library} onSaved={() => { setLogPreset(null); setMeasured({}); setReloadKey((k) => k + 1); }} />}
       {section === "progress" && <Progress s={s} reloadKey={reloadKey} />}
-      {section === "timer" && <Timer s={s} preset={timerPreset} />}
-      {section === "library" && <Library s={s} library={library} />}
+      {section === "timer" && <Timer s={s} preset={timerPreset} onRecord={recordMeasured} />}
+      {section === "library" && <Library s={s} library={library} onTool={openTool} />}
       {section === "remind" && <Reminders s={s} />}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
