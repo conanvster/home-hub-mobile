@@ -1,7 +1,7 @@
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import { CLOUD_BASE } from "./api";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { readToken } from "./authStorage";
 
 // Показувати нотифікації навіть коли app відкритий
 Notifications.setNotificationHandler({
@@ -26,9 +26,7 @@ export async function registerPushToken() {
     if (!token) return;
 
     // Зберегти на сервері
-    const raw = await AsyncStorage.getItem("auth");
-    if (!raw) return;
-    const { token: jwt } = JSON.parse(raw);
+    const jwt = await readToken();
     if (!jwt) return;
 
     await fetch(`${CLOUD_BASE}/auth/push-token`, {
@@ -37,7 +35,8 @@ export async function registerPushToken() {
       body: JSON.stringify({ token }),
     });
 
-    console.log("Push token registered:", token.slice(0, 30) + "...");
+    // сам push-токен (навіть частину) у журнал не пишемо — журнал можна «Поділитися»
+    console.log("Push-токен зареєстровано на сервері");
   } catch (err) {
     // Віддалені push на Android потребують Firebase (google-services.json + ключ FCM V1 в EAS) — його
     // ще не налаштовано. Це не збій застосунку: локальні нагадування «Форми» працюють і без нього.

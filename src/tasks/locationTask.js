@@ -1,15 +1,13 @@
 import * as TaskManager from "expo-task-manager";
 import * as Location from "expo-location";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { readToken } from "../services/authStorage";
 
 export const LOCATION_TASK = "home-hub-location";
 export const CLOUD_BASE = "https://mytracking.com.ua/api";
 
 async function sendLocation(location) {
   try {
-    const raw = await AsyncStorage.getItem("auth");
-    if (!raw) return;
-    const { token } = JSON.parse(raw);
+    const token = await readToken();
     if (!token) return;
 
     const { latitude, longitude, speed, accuracy } = location.coords;

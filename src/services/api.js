@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useAuthStore } from "../store/useAuthStore";
+import { readAuth } from "./authStorage";
 
 // Базова URL — хмарний сервер (авторизація, трекери, зони)
 // Локальний сервер для HA, Kanban — задається в налаштуваннях
@@ -9,15 +10,6 @@ export const CLOUD_BASE = "https://mytracking.com.ua/api";
 // Хмара видає JWT на 7 днів. Відповідь 401 на запит із токеном → одна спроба
 // POST /auth/refresh (паралельні 401 чекають той самий refresh) → повтор запиту.
 // Не вдалося оновити → вихід і екран входу з повідомленням «Сесія закінчилась».
-
-async function readAuth() {
-  try {
-    const raw = await AsyncStorage.getItem("auth");
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
 
 async function getToken() {
   return (await readAuth())?.token || null;
@@ -120,6 +112,13 @@ export async function refreshIfStale() {
   const r = await refreshToken(token);
   // "unavailable" (refresh ще не розгорнуто) + прострочений токен — теж вихід; без мережі — чекаємо
   if (r === "expired" || (r === "unavailable" && expired)) await sessionExpired();
+}
+
+const CLOUD_ORIGIN = CLOUD_BASE.replace(/\/api$/, "");
+const CHAT_FILE_RE = /^\/api\/chat\/files\/([A-Za-z0-9_-]{1,64})(?:\?[^#\s]*)?$/;
+export function chatFileId(relUrl) {
+  const m = typeof relUrl === "string" ? CHAT_FILE_RE.exec(relUrl) : null;
+  return m ? m[1] : null;
 }
 
 async function getLocalBase() {
@@ -243,7 +242,19 @@ export const api = {
   getChatUnread: () => cloudReq("/chat/unread"),
   deleteChatMessage: (id) => cloudReq(`/chat/messages/${id}`, { method: "DELETE" }),
   // Вкладення: сервер дає відносну адресу /api/chat/files/…?ct=… (токен саме цього файлу)
-  chatFileUrl: (relUrl) => (relUrl ? `${CLOUD_BASE.replace(/\/api$/, "")}${relUrl}` : null),
+  // Лише /api/chat/files/<id>[?…] на хмарі: інший шлях (напр. «@host…») не приймаємо.
+  // Ця адреса з ?ct= — тільки для прев'ю картинок у застосунку, не для браузера.
+  chatFileUrl: (relUrl) => (chatFileId(relUrl) ? `${CLOUD_ORIGIN}${relUrl}` : null),
+  // Завантаження вкладення файлом (expo-file-system): без ?ct=, із заголовком Authorization
+  chatFileRequest: async (relUrl) => {
+    const id = chatFileId(relUrl);
+    if (!id) throw makeError("Некоректне посилання на файл");
+    const token = await getToken();
+    return {
+      url: `${CLOUD_ORIGIN}/api/chat/files/${id}?download=1`,
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    };
+  },
   // Завантаження файлу (expo-file-system uploadAsync) — потрібні адреса й заголовки
   chatUploadRequest: async ({ name, mime, recipientId, text }) => {
     const token = await getToken();

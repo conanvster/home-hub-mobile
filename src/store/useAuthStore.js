@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { readAuth, writeAuth, clearAuth } from "../services/authStorage";
 
 export const useAuthStore = create((set, get) => ({
   token: null,
@@ -10,23 +10,21 @@ export const useAuthStore = create((set, get) => ({
 
   init: async () => {
     try {
-      const raw = await AsyncStorage.getItem("auth");
-      if (raw) {
-        const { token, user } = JSON.parse(raw);
-        set({ token, user });
-      }
+      // токен — у SecureStore; старий запис з AsyncStorage переноситься там же
+      const saved = await readAuth();
+      if (saved) set({ token: saved.token, user: saved.user });
     } catch {}
     set({ isLoading: false });
   },
 
   login: async (token, user) => {
-    await AsyncStorage.setItem("auth", JSON.stringify({ token, user }));
+    await writeAuth(token, user);
     set({ token, user, notice: null });
   },
 
   // reason — текст для екрана входу; без нього звичайний вихід
   logout: async (reason) => {
-    await AsyncStorage.removeItem("auth");
+    await clearAuth();
     set({ token: null, user: null, notice: typeof reason === "string" ? reason : null });
   },
 

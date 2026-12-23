@@ -30,14 +30,33 @@ function formatAge(iso) {
 }
 
 // ── Leaflet HTML ──────────────────────────────────────────────
-function buildMapHtml(lat, lon, route) {
-  const routeJson = JSON.stringify(route);
+// Leaflet з unpkg — закріплена версія 1.9.4 з SRI: підмінений файл браузер не виконає.
+// Хеші sha384 пораховано з файлів unpkg (sha256 збігаються з опублікованими на leafletjs.com).
+const LEAFLET_CSS_SRI = "sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H";
+const LEAFLET_JS_SRI = "sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH";
+
+// Координата → скінченне число в межах або null (у <script> вставляємо лише числа)
+function coord(v, limit) {
+  const n = Number(v);
+  return Number.isFinite(n) && Math.abs(n) <= limit ? n : null;
+}
+function cleanRoute(route) {
+  return (Array.isArray(route) ? route : [])
+    .map((p) => [coord(p?.[0], 90), coord(p?.[1], 180)])
+    .filter(([a, b]) => a !== null && b !== null);
+}
+
+function buildMapHtml(rawLat, rawLon, route) {
+  const lat = coord(rawLat, 90) ?? 48.5;
+  const lon = coord(rawLon, 180) ?? 32.0;
+  // лише числа, але про всяк випадок «<» не лишаємо в тексті скрипта
+  const routeJson = JSON.stringify(cleanRoute(route)).replace(/</g, "\\u003c");
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="${LEAFLET_CSS_SRI}" crossorigin="anonymous"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="${LEAFLET_JS_SRI}" crossorigin="anonymous"></script>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body, #map { width: 100%; height: 100%; background: #111827; }
@@ -102,9 +121,11 @@ function TrackerMapModal({ tracker, latestLog, onClose }) {
 
   useEffect(() => { loadRoute(); }, [loadRoute]);
 
-  const hasPosition = latestLog?.latitude != null && latestLog?.longitude != null;
-  const lat = hasPosition ? latestLog.latitude : 48.5;
-  const lon = hasPosition ? latestLog.longitude : 32.0;
+  const posLat = coord(latestLog?.latitude, 90);
+  const posLon = coord(latestLog?.longitude, 180);
+  const hasPosition = posLat !== null && posLon !== null;
+  const lat = hasPosition ? posLat : 48.5;
+  const lon = hasPosition ? posLon : 32.0;
 
   const html = buildMapHtml(lat, lon, route);
 
@@ -140,7 +161,9 @@ function TrackerMapModal({ tracker, latestLog, onClose }) {
         <WebView
           style={{ flex: 1 }}
           source={{ html }}
-          originWhitelist={["*"]}
+          // сторінка — лише наш HTML; переходи за посиланнями (напр. «Leaflet» в атрибуції)
+          // WebView не відкриває у себе, а віддає системі
+          originWhitelist={["about:blank"]}
           javaScriptEnabled
           domStorageEnabled
           startInLoadingState

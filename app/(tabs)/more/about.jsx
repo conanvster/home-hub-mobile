@@ -52,6 +52,10 @@ export default function AboutScreen() {
   async function install() {
     if (!latest) return;
     setDlError(null);
+    if (!url) {
+      setDlError("Адреса файлу оновлення не на домашньому сервері — завантаження скасовано.");
+      return;
+    }
     try {
       let uri = fileUri;
       if (!uri) {

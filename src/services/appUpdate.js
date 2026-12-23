@@ -2,6 +2,9 @@
 // Крок 1: завантаження в кеш із прогресом (legacy API expo-file-system — він має колбек прогресу).
 // Крок 2: перевірка розміру й sha256 (для файлів понад SHA_LIMIT — лише розмір, щоб не тримати
 //         весь файл у пам'яті).
+// Назву пакета APK (ua.com.mytracking.homehub) у JS не перевіряємо: AndroidManifest.xml у
+// APK стиснутий, а розбір без нативного модуля (PackageManager) чи бібліотеки inflate ненадійний.
+// Підмінити сам Home Hub не дасть Android (інший підпис → відмова інсталятора).
 // Крок 3: системний інсталятор через ACTION_VIEW з content:// і FLAG_GRANT_READ_URI_PERMISSION.
 import { Linking, Platform } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
@@ -20,7 +23,10 @@ function toHex(buf) {
 
 // onProgress(0..1); повертає { uri, verified: "sha256" | "size" }
 export async function downloadApk(url, latest, onProgress) {
-  const target = `${FileSystem.cacheDirectory}home-hub-${latest?.versionName || "new"}.apk`;
+  if (!url) throw new Error("Адреса файлу оновлення не на домашньому сервері — завантаження скасовано");
+  // versionName приходить із сервера — у назві файлу лише безпечні символи
+  const tag = String(latest?.versionName || "new").replace(/[^\w.\-]+/g, "_").replace(/^\.+/, "").slice(0, 40) || "new";
+  const target = `${FileSystem.cacheDirectory}home-hub-${tag}.apk`;
   await FileSystem.deleteAsync(target, { idempotent: true }).catch(() => {});
   // старі завантаження не лишаємо в кеші
   try {

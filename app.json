@@ -18,7 +18,7 @@
     "android": {
       "package": "ua.com.mytracking.homehub",
       "versionCode": 7,
-      "usesCleartextTraffic": true,
+      "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#111827",
         "foregroundImage": "./assets/android-icon-foreground.png"
@@ -49,15 +49,16 @@
         }
       ],
       [
-        "expo-build-properties",
+        "./plugins/withLanCleartext",
         {
-          "android": {
-            "usesCleartextTraffic": true
-          }
+          "hosts": [
+            "192.168.1.34"
+          ]
         }
       ]
     ],
     "updates": {
+      "enabled": false,
       "url": "https://u.expo.dev/f635aa99-530a-405c-8ef5-36828b923109"
     },
     "runtimeVersion": {

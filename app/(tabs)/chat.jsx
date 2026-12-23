@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   View, Text, StyleSheet, FlatList, TextInput,
-  TouchableOpacity, Pressable, Image, Linking,
+  TouchableOpacity, Pressable, Image,
   ActivityIndicator, Modal, ScrollView, Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -12,6 +12,7 @@ import { useSettingsStore } from "../../src/store/useSettingsStore";
 import { api, refreshToken } from "../../src/services/api";
 import { fs } from "../../src/utils/font";
 import { usePolling } from "../../src/hooks/usePolling";
+import { downloadWithAuth, openWithSystem, safeName } from "../../src/services/fileOpen";
 import { useKeyboardInset } from "../../src/hooks/useKeyboardInset";
 
 // Разові помилки — у журнал (без 401/мережі, що й так обробляються централізовано)
@@ -108,14 +109,40 @@ function makeStyles(scale) {
   });
 }
 
+// Вкладення відкривається не в браузері (адреса з ?ct= лишилась би в історії й синхронізації),
+// а завантажується з заголовком Authorization у кеш і йде в системну програму через content://.
+async function openAttachment(att) {
+  const id = att?.url?.match(/\/files\/([^/?]+)/)?.[1] || "f";
+  const target = `${FileSystem.cacheDirectory}chat-${id}-${safeName(att?.name)}`;
+  const r = await downloadWithAuth(() => api.chatFileRequest(att.url), target);
+  if (r.status !== 200) {
+    if (r.status === 401) throw new Error("Посилання застаріло або сесія закінчилась — оновіть чат");
+    if (r.status === 404) throw new Error("Файл не знайдено");
+    throw new Error(`Сервер відповів ${r.status} — файл не завантажено`);
+  }
+  const mime = att?.mime || r.headers?.["Content-Type"] || r.headers?.["content-type"];
+  await openWithSystem(target, mime, "На телефоні немає програми для цього типу файлу");
+}
+
 function Attachment({ att, s }) {
   const [ratio, setRatio] = useState(1);
+  const [opening, setOpening] = useState(false);
   const url = api.chatFileUrl(att?.url);
   if (!url) return null;
-  const open = (u) => Linking.openURL(u).catch(() => Alert.alert("Не вдалося відкрити файл"));
+  const open = async () => {
+    if (opening) return;
+    setOpening(true);
+    try {
+      await openAttachment(att);
+    } catch (e) {
+      Alert.alert("Не вдалося відкрити файл", e?.message || "");
+    } finally {
+      setOpening(false);
+    }
+  };
   if (isImage(att)) {
     return (
-      <Pressable onPress={() => open(url)}>
+      <Pressable onPress={open}>
         <Image
           source={{ uri: url }}
           style={[s.image, { aspectRatio: ratio }]}
@@ -129,11 +156,11 @@ function Attachment({ att, s }) {
     );
   }
   return (
-    <Pressable style={s.fileChip} onPress={() => open(`${url}&download=1`)}>
+    <Pressable style={s.fileChip} onPress={open}>
       <Text style={s.fileIcon}>📎</Text>
       <View style={{ flexShrink: 1 }}>
         <Text style={s.fileName} numberOfLines={2}>{att.name}</Text>
-        <Text style={s.fileMeta}>{fmtSize(att.size)} · відкрити</Text>
+        <Text style={s.fileMeta}>{fmtSize(att.size)} · {opening ? "завантаження…" : "відкрити"}</Text>
       </View>
     </Pressable>
   );
