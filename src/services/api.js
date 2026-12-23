@@ -241,6 +241,25 @@ export const api = {
   sendChatMessage: (text, recipientId) =>
     cloudReq("/chat/messages", { method: "POST", body: JSON.stringify({ text, recipientId: recipientId || null }) }),
   getChatUnread: () => cloudReq("/chat/unread"),
+  deleteChatMessage: (id) => cloudReq(`/chat/messages/${id}`, { method: "DELETE" }),
+  // Вкладення: сервер дає відносну адресу /api/chat/files/…?ct=… (токен саме цього файлу)
+  chatFileUrl: (relUrl) => (relUrl ? `${CLOUD_BASE.replace(/\/api$/, "")}${relUrl}` : null),
+  // Завантаження файлу (expo-file-system uploadAsync) — потрібні адреса й заголовки
+  chatUploadRequest: async ({ name, mime, recipientId, text }) => {
+    const token = await getToken();
+    const qs = new URLSearchParams();
+    if (recipientId) qs.set("recipientId", recipientId);
+    if (text) qs.set("text", text);
+    return {
+      url: `${CLOUD_BASE}/chat/files?${qs}`,
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-File-Name": encodeURIComponent(name || "файл"),
+        "X-File-Type": mime || "application/octet-stream",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    };
+  },
 
   // ── Chat (local) ─────────────────────────────────────────────
   getChatUsersLocal: (q) => localReq(`/chat/users${q ? `?q=${encodeURIComponent(q)}` : ""}`),

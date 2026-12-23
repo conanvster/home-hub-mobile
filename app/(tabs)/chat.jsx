@@ -1,20 +1,58 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   View, Text, StyleSheet, FlatList, TextInput,
-  TouchableOpacity, KeyboardAvoidingView, Platform,
+  TouchableOpacity, Pressable, Image, Linking,
   ActivityIndicator, Modal, ScrollView, Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import * as DocumentPicker from "expo-document-picker";
+import * as FileSystem from "expo-file-system/legacy";
 import { useAuthStore } from "../../src/store/useAuthStore";
 import { useSettingsStore } from "../../src/store/useSettingsStore";
-import { api } from "../../src/services/api";
+import { api, refreshToken } from "../../src/services/api";
 import { fs } from "../../src/utils/font";
 import { usePolling } from "../../src/hooks/usePolling";
+import { useKeyboardInset } from "../../src/hooks/useKeyboardInset";
 
 // Разові помилки — у журнал (без 401/мережі, що й так обробляються централізовано)
 const logQuiet = (label) => (err) => { if (!err?.silent && !err?.network) console.warn(`${label}: ${err.message}`); };
 
 const AI_USER = { _id: "ai", email: "ai@agent.local" };
+const MAX_FILE = 20 * 1024 * 1024;
+
+// ── Дати й порядок ──────────────────────────────────────────────
+const MONTHS = ["січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня", "листопада", "грудня"];
+const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+// «Сьогодні» / «Вчора» / «21 грудня» (рік — лише якщо не поточний): лише час без дати плутав
+function dayLabel(d) {
+  const now = new Date();
+  const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (dayKey(d) === dayKey(now)) return "Сьогодні";
+  if (dayKey(d) === dayKey(yest)) return "Вчора";
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() !== now.getFullYear() ? ` ${d.getFullYear()}` : ""}`;
+}
+// Хронологічно: старі вгорі, нові внизу біля поля вводу
+const byTime = (a, b) => new Date(a.createdAt) - new Date(b.createdAt) || String(a._id).localeCompare(String(b._id));
+function withDays(messages) {
+  const out = [];
+  let prev = null;
+  for (const m of messages) {
+    const d = new Date(m.createdAt);
+    const k = isNaN(d) ? "?" : dayKey(d);
+    if (k !== prev && k !== "?") out.push({ _id: `day-${k}`, day: true, label: dayLabel(d) });
+    prev = k;
+    out.push(m);
+  }
+  return out;
+}
+
+function fmtSize(n) {
+  if (!n && n !== 0) return "";
+  if (n < 1024) return `${n} Б`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} КБ`;
+  return `${(n / 1024 / 1024).toFixed(1)} МБ`;
+}
+const isImage = (att) => /^image\/(jpeg|png|gif|webp)$/.test(att?.mime || "");
 
 function makeStyles(scale) {
   return StyleSheet.create({
@@ -40,6 +78,16 @@ function makeStyles(scale) {
     bubbleNameAI:  { color: "#c084fc", fontSize: fs(11, scale), fontWeight: "600" },
     bubbleText:    { color: "#fff", fontSize: fs(14, scale) },
     bubbleTime:    { color: "rgba(255,255,255,0.4)", fontSize: fs(10, scale), alignSelf: "flex-end" },
+    bubblePressed: { opacity: 0.7 },
+    daySep:        { alignSelf: "center", backgroundColor: "#1f2937", borderWidth: 1, borderColor: "#374151", borderRadius: 12, paddingHorizontal: 12, paddingVertical: 3, marginVertical: 4 },
+    daySepText:    { color: "#9ca3af", fontSize: fs(11, scale) },
+    image:         { width: 220, borderRadius: 10, backgroundColor: "#0b1220", marginBottom: 2 },
+    fileChip:      { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "rgba(0,0,0,0.25)", borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, minHeight: 44, marginBottom: 2 },
+    fileIcon:      { fontSize: fs(18, scale) },
+    fileName:      { color: "#fff", fontSize: fs(13, scale), flexShrink: 1 },
+    fileMeta:      { color: "rgba(255,255,255,0.5)", fontSize: fs(11, scale) },
+    attachBtn:     { width: Math.max(44, fs(40, scale)), height: Math.max(44, fs(40, scale)), borderRadius: Math.max(22, fs(20, scale)), backgroundColor: "#1f2937", borderWidth: 1, borderColor: "#374151", justifyContent: "center", alignItems: "center" },
+    attachIcon:    { fontSize: fs(18, scale) },
 
     // Введення
     inputRow:    { flexDirection: "row", padding: 10, gap: 8, borderTopWidth: 1, borderTopColor: "#374151", alignItems: "flex-end" },
@@ -60,20 +108,63 @@ function makeStyles(scale) {
   });
 }
 
-function MessageBubble({ msg, myId }) {
+function Attachment({ att, s }) {
+  const [ratio, setRatio] = useState(1);
+  const url = api.chatFileUrl(att?.url);
+  if (!url) return null;
+  const open = (u) => Linking.openURL(u).catch(() => Alert.alert("Не вдалося відкрити файл"));
+  if (isImage(att)) {
+    return (
+      <Pressable onPress={() => open(url)}>
+        <Image
+          source={{ uri: url }}
+          style={[s.image, { aspectRatio: ratio }]}
+          resizeMode="cover"
+          onLoad={(e) => {
+            const { width, height } = e.nativeEvent?.source || {};
+            if (width && height) setRatio(Math.min(2, Math.max(0.5, width / height)));
+          }}
+        />
+      </Pressable>
+    );
+  }
+  return (
+    <Pressable style={s.fileChip} onPress={() => open(`${url}&download=1`)}>
+      <Text style={s.fileIcon}>📎</Text>
+      <View style={{ flexShrink: 1 }}>
+        <Text style={s.fileName} numberOfLines={2}>{att.name}</Text>
+        <Text style={s.fileMeta}>{fmtSize(att.size)} · відкрити</Text>
+      </View>
+    </Pressable>
+  );
+}
+
+function MessageBubble({ msg, myId, canDelete, onDelete }) {
   const fontScale = useSettingsStore((s) => s.fontScale);
   const s = useMemo(() => makeStyles(fontScale), [fontScale]);
   const isOwn = msg.senderId === myId;
   const isAI  = msg.senderId === "ai";
   const time = new Date(msg.createdAt).toLocaleTimeString("uk-UA", { hour: "2-digit", minute: "2-digit" });
   const name = isAI ? "🤖 AI" : msg.senderEmail?.split("@")[0];
+  // Довге натискання на своє повідомлення — «Видалити»
   return (
-    <View style={[s.bubble, isOwn ? s.bubbleOwn : isAI ? s.bubbleAI : s.bubbleOther]}>
+    <Pressable
+      onLongPress={canDelete ? () => onDelete(msg) : undefined}
+      delayLongPress={350}
+      style={({ pressed }) => [s.bubble, isOwn ? s.bubbleOwn : isAI ? s.bubbleAI : s.bubbleOther, pressed && canDelete && s.bubblePressed]}
+    >
       {!isOwn && <Text style={[s.bubbleName, isAI && s.bubbleNameAI]}>{name}</Text>}
-      <Text style={s.bubbleText}>{msg.text}</Text>
+      {msg.attachment && <Attachment att={msg.attachment} s={s} />}
+      {!!msg.text && <Text style={s.bubbleText}>{msg.text}</Text>}
       <Text style={s.bubbleTime}>{time}</Text>
-    </View>
+    </Pressable>
   );
+}
+
+function DaySeparator({ label }) {
+  const fontScale = useSettingsStore((s) => s.fontScale);
+  const s = useMemo(() => makeStyles(fontScale), [fontScale]);
+  return <View style={s.daySep}><Text style={s.daySepText}>{label}</Text></View>;
 }
 
 function UserPicker({ visible, onClose, onSelect }) {
@@ -122,7 +213,9 @@ function UserPicker({ visible, onClose, onSelect }) {
 
 export default function ChatScreen() {
   const user = useAuthStore((s) => s.user);
-  const myId = user?._id;
+  // Вхід і оновлення сесії віддають користувача як { id }, /auth/me — як { _id }
+  const myId = user?._id || user?.id;
+  const isAdmin = user?.role === "admin";
   const fontScale = useSettingsStore((s) => s.fontScale);
   const s = useMemo(() => makeStyles(fontScale), [fontScale]);
 
@@ -135,7 +228,9 @@ export default function ChatScreen() {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const listRef = useRef(null);
+  const kb = useKeyboardInset();
 
   const isAIChat = selectedUser?._id === "ai";
 
@@ -168,7 +263,7 @@ export default function ChatScreen() {
     try {
       const data = await api.getChatMessages(asked || undefined);
       if (dialogRef.current !== asked) return; // відповідь для попереднього діалогу
-      setMessages(data);
+      setMessages([...data].sort(byTime));
       if (asked) setUnread((prev) => ({ ...prev, [asked]: 0 }));
     } finally {
       if (dialogRef.current === asked) setLoading(false);
@@ -219,13 +314,73 @@ export default function ChatScreen() {
 
     try {
       const newMsg = await api.sendChatMessage(msg, selectedUser?._id);
-      setMessages((prev) => [...prev, newMsg]);
+      setMessages((prev) => [...prev.filter((m) => m._id !== newMsg._id), newMsg].sort(byTime));
       setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
     } catch (err) {
       setText(msg);
       if (!err?.silent) Alert.alert("Не надіслано", err.network ? "Немає зв'язку з сервером. Спробуйте ще раз." : err.message);
     } finally {
       setSending(false);
+    }
+  }
+
+  function confirmDelete(m) {
+    Alert.alert("Видалити повідомлення?", "Його не буде видно нікому — ні тут, ні на сайті.", [
+      { text: "Скасувати", style: "cancel" },
+      {
+        text: "Видалити",
+        style: "destructive",
+        onPress: async () => {
+          try {
+            await api.deleteChatMessage(m._id);
+            setMessages((prev) => prev.filter((x) => x._id !== m._id));
+          } catch (err) {
+            if (!err?.silent) Alert.alert("Не видалено", err.network ? "Немає зв'язку з сервером." : err.message);
+          }
+        },
+      },
+    ]);
+  }
+
+  // Файл: будь-який (фото — з галереї через системний вибір файлів), до 20 МБ.
+  // Підпис — те, що вже набрано в полі.
+  async function pickAndSend() {
+    if (uploading) return;
+    let picked;
+    try {
+      picked = await DocumentPicker.getDocumentAsync({ type: "*/*", copyToCacheDirectory: true, multiple: false });
+    } catch (err) {
+      Alert.alert("Не вдалося вибрати файл", err.message);
+      return;
+    }
+    const f = picked?.assets?.[0];
+    if (picked?.canceled || !f) return;
+    if (f.size && f.size > MAX_FILE) { Alert.alert("Файл завеликий", "Не більше 20 МБ."); return; }
+
+    const caption = text.trim();
+    setUploading(true);
+    try {
+      const doUpload = async () => {
+        const { url, headers } = await api.chatUploadRequest({ name: f.name, mime: f.mimeType, recipientId: selectedUser?._id, text: caption });
+        const r = await FileSystem.uploadAsync(url, f.uri, {
+          httpMethod: "POST",
+          uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+          headers,
+        });
+        return { r, token: headers.Authorization?.slice(7) };
+      };
+      let { r, token } = await doUpload();
+      if (r.status === 401 && token && (await refreshToken(token)) === "ok") ({ r } = await doUpload());
+      let body = null;
+      try { body = JSON.parse(r.body); } catch {}
+      if (r.status !== 201 || !body?._id) throw new Error(body?.error || `HTTP ${r.status}`);
+      setMessages((prev) => [...prev.filter((m) => m._id !== body._id), body].sort(byTime));
+      if (caption) setText("");
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 150);
+    } catch (err) {
+      Alert.alert("Файл не надіслано", /network|connect|timeout/i.test(err.message) ? "Немає зв'язку з сервером. Спробуйте ще раз." : err.message);
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -283,19 +438,26 @@ export default function ChatScreen() {
         </ScrollView>
       </View>
 
-      {/* KeyboardAvoidingView тільки навколо повідомлень + поля вводу */}
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : "padding"}
-        keyboardVerticalOffset={0}
-      >
+      {/* Повідомлення + поле вводу. Відступ від клавіатури рахує useKeyboardInset (KeyboardAvoidingView
+          на Android edge-to-edge лишав поле під клавіатурою) */}
+      <View ref={kb.ref} onLayout={kb.onLayout} style={{ flex: 1 }} collapsable={false}>
+      <View style={{ flex: 1, paddingBottom: kb.inset }}>
         <FlatList
           ref={listRef}
-          data={messages}
+          data={withDays(messages)}
           keyExtractor={(m) => m._id}
           contentContainerStyle={{ padding: 12, gap: 6, flexGrow: 1 }}
           onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
-          renderItem={({ item }) => <MessageBubble msg={item} myId={myId} />}
+          onLayout={() => listRef.current?.scrollToEnd({ animated: false })}
+          keyboardShouldPersistTaps="handled"
+          renderItem={({ item }) => item.day ? <DaySeparator label={item.label} /> : (
+            <MessageBubble
+              msg={item}
+              myId={myId}
+              canDelete={!isAIChat && !!myId && (item.senderId === myId || isAdmin)}
+              onDelete={confirmDelete}
+            />
+          )}
           ListEmptyComponent={
             !loading && (
               <Text style={s.empty}>
@@ -318,6 +480,16 @@ export default function ChatScreen() {
         )}
 
         <View style={s.inputRow}>
+          {!isAIChat && (
+            <TouchableOpacity
+              style={[s.attachBtn, uploading && s.sendBtnDisabled]}
+              onPress={pickAndSend}
+              disabled={uploading}
+              accessibilityLabel="Надіслати файл"
+            >
+              {uploading ? <ActivityIndicator size="small" color="#9ca3af" /> : <Text style={s.attachIcon}>📎</Text>}
+            </TouchableOpacity>
+          )}
           <TextInput
             style={[s.input, isAIChat && s.inputAI, { height: Math.min(Math.max(fs(42, fontScale), inputHeight), fs(120, fontScale)) }]}
             value={text}
@@ -336,7 +508,8 @@ export default function ChatScreen() {
             {sending ? <ActivityIndicator size="small" color="#fff" /> : <Text style={s.sendIcon}>▶</Text>}
           </TouchableOpacity>
         </View>
-      </KeyboardAvoidingView>
+      </View>
+      </View>
 
       <UserPicker
         visible={showPicker}
