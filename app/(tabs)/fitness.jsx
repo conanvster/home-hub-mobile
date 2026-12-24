@@ -378,6 +378,68 @@ function DailyMin({ s, plan, onCheck, onTool }) {
   );
 }
 
+// «🧑‍🏫 Порада тренера»: згорнута (перший рядок), торкнись — розгорнеться. «✨ Оновити» — Claude
+// складає нову з твоєї динаміки за 3 тижні; зберігається лише після «Зберегти».
+const fmtDM = (iso) => { const t = iso ? new Date(iso) : null; return t && !Number.isNaN(t.getTime()) ? `${String(t.getDate()).padStart(2, "0")}.${String(t.getMonth() + 1).padStart(2, "0")}` : ""; };
+const COACH_BY = { ai: "Claude (кнопка)", claude: "Claude у чаті", user: "вручну" };
+function CoachNote({ s, date, plan, onSaved }) {
+  const [open, setOpen] = useState(false);
+  const [edit, setEdit] = useState(false);
+  const [wish, setWish] = useState("");
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const note = plan.coachNote || "";
+  const meta = [plan.coachNoteAt && `оновлено ${fmtDM(plan.coachNoteAt)}`, COACH_BY[plan.coachNoteBy]].filter(Boolean).join(" · ");
+  async function make() {
+    setBusy(true); setErr(""); setDraft("");
+    try { setDraft((await api.fitCoachDraft(date, wish)).text || ""); } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  }
+  async function save() {
+    setBusy(true); setErr("");
+    try { onSaved(await api.fitSaveProfile({ coachNote: draft, coachNoteBy: "ai" })); setEdit(false); setDraft(""); setWish(""); setOpen(true); Vibration.vibrate(20); }
+    catch (e) { setErr(e.message); } finally { setBusy(false); }
+  }
+  return (
+    <View style={s.coach}>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+        <TouchableOpacity style={{ flex: 1 }} onPress={() => setOpen(!open)} accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel="Порада тренера">
+          <Text style={[s.warnText, { fontWeight: "700" }]}>🧑‍🏫 Порада тренера {open ? "▴" : "▾"}</Text>
+          {!!meta && <Text style={[s.dim, { color: "#93c5fd" }]}>{meta}</Text>}
+          {!open && <Text style={s.warnText} numberOfLines={1}>{note ? note.split("\n")[0] : "Поради ще немає — натисни «Оновити»."}</Text>}
+        </TouchableOpacity>
+        <TouchableOpacity style={[s.toolBtn, { backgroundColor: "#1d4ed8" }]} onPress={() => { setEdit(!edit); setOpen(true); }} accessibilityLabel="Оновити пораду тренера">
+          <Text style={{ color: "#fff" }}>✨ Оновити</Text>
+        </TouchableOpacity>
+      </View>
+      {open && !!note && <Text style={[s.warnText, { marginTop: 6 }]}>{note}</Text>}
+      {edit && (
+        <View style={{ marginTop: 8, borderTopWidth: 1, borderTopColor: "#3b82f6", paddingTop: 8, gap: 6 }}>
+          <Text style={[s.dim, { color: "#bfdbfe" }]}>Claude подивиться твої показники, тести, виконання плану й «додатково зробив» за 3 тижні та план на тиждень і складе нову пораду. Збережеться лише після «Зберегти».</Text>
+          <TextInput onFocus={onInputFocus} style={[s.input, { minHeight: 44 }]} value={wish} onChangeText={setWish} maxLength={500} multiline
+            placeholder="Що врахувати (необов'язково): «коліно 2/10», «більше на прес»…" placeholderTextColor="#6b7280" />
+          <View style={s.row}>
+            <TouchableOpacity style={[s.btn, busy && { opacity: 0.5 }]} disabled={busy} onPress={make}>
+              <Text style={s.btnText}>{busy && !draft ? "Складаю… до хвилини" : draft ? "Скласти ще раз" : "Скласти пораду"}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={s.ghost} onPress={() => { setEdit(false); setDraft(""); setErr(""); }}><Text style={s.ghostText}>Скасувати</Text></TouchableOpacity>
+          </View>
+          {busy && !draft && <ActivityIndicator color="#93c5fd" />}
+          {!!err && <Text style={{ color: "#fca5a5" }}>{err}</Text>}
+          {!!draft && (
+            <>
+              <TextInput onFocus={onInputFocus} style={[s.input, { minHeight: 160, textAlignVertical: "top" }]} value={draft} onChangeText={setDraft} multiline accessibilityLabel="Чернетка поради" />
+              <TouchableOpacity style={[s.btn, (busy || !draft.trim()) && { opacity: 0.5 }]} disabled={busy || !draft.trim()} onPress={save}>
+                <Text style={s.btnText}>Зберегти пораду (замінить попередню)</Text>
+              </TouchableOpacity>
+            </>
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+
 // «Додатково зробив»: підходи понад план протягом дня — вибрав вправу, вписав скільки, «Додати».
 const fmtExtra = (x) => (x.sec != null ? `${x.sec} с` : `${x.reps}`);
 const fmtHM = (iso) => { const t = iso ? new Date(iso) : null; return t && !Number.isNaN(t.getTime()) ? `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` : ""; };
@@ -475,7 +537,7 @@ function Today({ s, onLog, onTool, onEdit, reloadKey }) {
       {plan && (
         <>
           <Text style={s.dim}>{date < plan.startsOn ? `до старту програми (${plan.startsOn.slice(8)}.${plan.startsOn.slice(5, 7)})` : `${plan.phase}, тиждень ${plan.week}`}</Text>
-          {!!plan.coachNote && <View style={s.coach}><Text style={s.warnText}>🧑‍🏫 {plan.coachNote}</Text></View>}
+          <CoachNote key={date} s={s} date={date} plan={plan} onSaved={(p) => setPlan((x) => (x ? { ...x, coachNote: p.coachNote, coachNoteAt: p.coachNoteAt, coachNoteBy: p.coachNoteBy } : x))} />
           {warnings(plan.day).map((w) => <View key={w} style={s.warn}><Text style={s.warnText}>⛔ {w}</Text></View>)}
           {!plan.inPhase && !plan.overridden && <Text style={s.dim}>{date < plan.startsOn ? "Програма ще не почалась — сьогодні щоденний мінімум і заміри." : "На цю дату програми ще немає — попроси Claude в чаті скласти наступні тижні."}</Text>}
           {!!plan.note && <Text style={s.amber}>📌 {plan.note}{plan.overridden ? " (скориговано)" : ""}</Text>}

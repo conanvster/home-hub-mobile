@@ -296,6 +296,8 @@ export const api = {
   fitWorkouts: (from, to) => cloudReq(`/fitness/workouts${from ? `?from=${from}&to=${to || from}` : ""}`),
   fitUpdateWorkout: (id, data) => cloudReq(`/fitness/workouts/${id}`, { method: "PUT", body: JSON.stringify(data) }),
   fitSetCheck: (date, key, done) => cloudReq(`/fitness/checks/${date}`, { method: "PUT", body: JSON.stringify({ key, done }) }),
+  fitSaveProfile: (data) => cloudReq("/fitness/profile", { method: "PUT", body: JSON.stringify(data) }),
+  fitCoachDraft: (date, wish) => cloudReq("/fitness/coach/draft", { method: "POST", body: JSON.stringify({ date, wish }) }),
   fitAddExtra: (data) => cloudReq("/fitness/extras", { method: "POST", body: JSON.stringify(data) }),
   fitDeleteExtra: (id) => cloudReq(`/fitness/extras/${id}`, { method: "DELETE" }),
   fitCreateWorkout: (data) => cloudReq("/fitness/workouts", { method: "POST", body: JSON.stringify(data) }),
